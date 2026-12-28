@@ -1,0 +1,121 @@
+namespace oversikt
+
+const WIDTH: f32 = 1032.0
+const HEIGHT: f32 = 480.0
+const CARD_WIDTH: f32 = 312.0
+const PAD: f32 = 16.0
+const CONTENT: f32 = CARD_WIDTH - PAD * 2.0
+const FORE: bloodkit.Ink = bloodkit.Ink { r: 0.96, g: 0.97, b: 1.0, a: 1.0 }
+const SOFT: bloodkit.Ink = bloodkit.Ink { r: 0.74, g: 0.77, b: 0.82, a: 1.0 }
+const MUTED: bloodkit.Ink = bloodkit.Ink { r: 0.61, g: 0.65, b: 0.72, a: 1.0 }
+const BLUE: bloodkit.Ink = bloodkit.Ink { r: 0.35, g: 0.72, b: 1.0, a: 1.0 }
+const GREEN: bloodkit.Ink = bloodkit.Ink { r: 0.35, g: 0.85, b: 0.60, a: 1.0 }
+const AMBER: bloodkit.Ink = bloodkit.Ink { r: 1.0, g: 0.63, b: 0.36, a: 1.0 }
+const HAIRLINE: bloodkit.Ink = bloodkit.Ink { r: 1.0, g: 1.0, b: 1.0, a: 0.10 }
+
+const BAR: f32 = 3.0
+const TERMINAL: f32 = 4.0
+const BURST: f32 = 5.0
+const CLOCK: f32 = 6.0
+const BACKUP_BAR: f32 = 7.0
+
+fn rect(mut out: Vec<bloodkit.Quad>, x: f32, y: f32, w: f32, h: f32, radius: f32, ink: bloodkit.Ink, kind: f32 = bloodkit.SOLID) {
+    if w <= 0.0 { return }
+    out.push(bloodkit.Quad { x, y, w, h, radius, ink, kind })
+}
+
+fn fit(atlas: bloodkit.Atlas, value: str, width: f32) -> str {
+    let s = value[0..value.floor_char_boundary(std.num.min(value.len(), 96))].clone()
+    if s.len() == value.len() && text_width(atlas, .Body, s) <= width { return s }
+    let n = s.len()
+    while n > 0 && text_width(atlas, .Body, s[0..n]) + text_width(atlas, .Body, "...") > width {
+        n = s.floor_char_boundary(n - 1)
+    }
+    "${s[0..n]}..."
+}
+
+fn header(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, x: f32, top: f32, title: str, icon: f32, accent: bloodkit.Ink, state: str) {
+    rect(mut out, x, top + 13.0, 18.0, 18.0, 0.0, accent, icon)
+    label(mut out, atlas, title, x + 25.0, top + 27.0, FORE, .Title, 0.60)
+    let w = 27.0 + text_width(atlas, .Strong, state) * 0.72
+    let badge = x + CONTENT - w
+    rect(mut out, badge, top + 13.0, w, 18.0, 9.0, HAIRLINE)
+    let dot = if state == "DEMO" { SOFT } else if state == "LIVE" && icon == TERMINAL { BLUE }
+        else if state == "LOCAL" { BLUE }
+        else if state.starts_with("IN ") { VIOLET }
+        else if state == "NOW" || state == "LIVE" || state == "IDLE" || state == "BACKING UP" { GREEN } else { AMBER }
+    rect(mut out, badge + 8.0, top + 19.5, 5.0, 5.0, 2.5, dot)
+    label(mut out, atlas, state, badge + 18.0, top + 25.5, SOFT, .Strong, 0.72)
+}
+
+fn footer(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, x: f32, y: f32, detail: str, timestamp: i64) needs { std.sys.Clock } {
+    rect(mut out, x, y, CONTENT, 0.5, 0.0, HAIRLINE)
+    let ts = std.time.Timestamp { ns: timestamp * 1_000_000_000 }
+    let local = std.time.local(ts) ?? std.time.utc(ts)
+    let updated = "Updated ${std.time.format_civil(local, "%T")}"
+    let room = CONTENT - text_width(atlas, .Body, updated) * 0.84 - 10.0
+    label(mut out, atlas, fit(atlas, detail, room / 0.84), x, y + 18.0, MUTED, .Body, 0.84)
+    label(mut out, atlas, updated, x + CONTENT, y + 18.0, MUTED, .Body, 0.84, true)
+}
+
+fn countdown(reset: Option<i64>, now: i64) -> str {
+    let .Some(t) = reset else { return "" }
+    if t <= now { return "Awaiting reset" }
+    "Resets in ${duration((t - now + 30) / 60)}"
+}
+
+fn bar(mut out: Vec<bloodkit.Quad>, x: f32, y: f32, w: f32, h: f32, used: f64, kind: f32 = BAR) {
+    rect(mut out, x, y, w, h, h / 2.0, HAIRLINE)
+    let amount = w * bounded(used).to_f32() / 100.0
+    rect(mut out, x, y, amount, h, std.num.min(amount, h) / 2.0, BLUE, kind)
+}
+
+fn usage_row(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, row: Limit, x: f32, y: f32, now: i64) -> f32 {
+    label(mut out, atlas, row.label, x, y + 10.0, FORE, .Strong, 0.92)
+    bar(mut out, x, y + 17.0, CONTENT, 7.0, row.used)
+    label(mut out, atlas, "${rounded(100.0 - row.used)}% left", x, y + 39.0, SOFT, .Body, 0.92)
+    label(mut out, atlas, countdown(row.reset, now), x + CONTENT, y + 39.0, MUTED, .Body, 0.90, true)
+    let .Some(pace) = row.pace(now) else { return y + 55.0 }
+    let marker = x + CONTENT * pace.expected.to_f32() / 100.0
+    let color = if pace.lasts { GREEN } else { AMBER }
+    rect(mut out, marker - 1.0, y + 15.0, 2.0, 11.0, 1.0, color)
+    label(mut out, atlas, pace.label, x, y + 54.0, if pace.label == "On pace" { GREEN } else { color }, .Body, 0.88)
+    label(mut out, atlas, pace.forecast, x + CONTENT, y + 54.0, color, .Body, 0.88, true)
+    y + 71.0
+}
+
+fn card(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, left: f32, source: Provider, data: Reading, now: i64, demo: bool) needs { std.sys.Clock } {
+    let background = out.len()
+    let x = left + PAD
+    rect(mut out, left, 24.0, CARD_WIDTH, 0.0, 14.0, if source == .Codex { BLUE } else { AMBER }, bloodkit.GLASS)
+    let state = if demo { "DEMO" } else if data.limits.is_empty() { "WAITING" } else if data.stale(now) { "CACHED" } else { "LIVE" }
+    if source == .Codex {
+        header(mut out, atlas, x, 24.0, "Codex", TERMINAL, BLUE, state)
+    } else {
+        header(mut out, atlas, x, 24.0, "Claude Code", BURST, AMBER, state)
+    }
+    let y: f32 = 69.0
+    if data.limits.is_empty() {
+        label(mut out, atlas, data.problem, x, y + 10.0, SOFT)
+        y += 24.0
+    }
+    for row in data.limits {
+        y = usage_row(mut out, atlas, row, x, y, now)
+    }
+    if data.updated > 0 {
+        footer(mut out, atlas, x, y, data.detail, data.updated)
+        y += 31.0
+    }
+    out[background].h = y - 24.0
+}
+
+fn layout(atlas: bloodkit.Atlas, data: Dashboard, now: i64) -> Vec<bloodkit.Quad> needs { std.sys.Clock } {
+    let out: Vec<bloodkit.Quad> = Vec.with_capacity(bloodkit.QUADS)
+    card(mut out, atlas, 24.0, .Codex, data.codex, now, data.demo)
+    card(mut out, atlas, 360.0, .Claude, data.claude, now, data.demo)
+    let top = out[0].h + 48.0
+    backup_card(mut out, atlas, top, data.backup, data.demo)
+    weather_card(mut out, atlas, 696.0, data.weather, now, data.demo)
+    let _ = meeting_card(mut out, atlas, 696.0, 240.0, data.agenda, now, data.demo)
+    out
+}

@@ -1,0 +1,61 @@
+namespace oversikt
+
+fn sky(symbol: str) -> (str, f32) {
+    if symbol.contains("thunder") { return ("Thunderstorms", 15.0) }
+    if symbol.contains("snow") { return ("Snow", 13.0) }
+    if symbol.contains("sleet") { return ("Sleet", 13.0) }
+    if symbol.contains("rain") { return ("Rain", 12.0) }
+    if symbol.contains("fog") { return ("Fog", 14.0) }
+    if symbol.starts_with("partlycloudy") || symbol.starts_with("fair") {
+        return ("Partly cloudy", if symbol.ends_with("_night") { 18.0 } else { 9.0 })
+    }
+    if symbol.starts_with("clearsky") { return ("Clear", if symbol.ends_with("_night") { 16.0 } else { 10.0 }) }
+    if symbol == "cloudy" { return ("Cloudy", 11.0) }
+    ("Forecast", 11.0)
+}
+
+fn centered(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, text: str, center: f32, y: f32, ink: bloodkit.Ink, scale: f32) {
+    label(mut out, atlas, text, center - text_width(atlas, .Body, text) * scale / 2.0, y, ink, .Body, scale)
+}
+
+fn weather_card(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, left: f32, w: Weather, now: i64, demo: bool)
+    needs { std.sys.Clock } {
+    let x = left + PAD
+    let f = w.forecast
+    let current = f.at(now)
+    let state = if demo { "DEMO" } else if current.is_none() { "WAITING" }
+        else if w.failed || now > f.expires { "CACHED" } else if w.current { "LOCAL" } else { "SAVED" }
+    let title = if w.place.is_empty() || w.current { "Weather" } else { fit(atlas, w.place, 132.0) }
+    rect(mut out, left, 24.0, CARD_WIDTH, 192.0, 14.0, BLUE, bloodkit.GLASS)
+    header(mut out, atlas, x, 24.0, title, 17.0, BLUE, state)
+    let .Some(index) = current else {
+        let msg = if w.failed { "Forecast unavailable" } else if w.place.is_empty() { "Waiting for location" } else { "Checking weather..." }
+        label(mut out, atlas, msg, x, 100.0, SOFT)
+        label(mut out, atlas, "MET Norway  /  yr.no", x, 200.0, MUTED, .Body, 0.85)
+        return
+    }
+    let p = f.points[index]
+    let (condition, icon) = sky(p.symbol)
+    rect(mut out, x, 66.0, 36.0, 36.0, 0.0, FORE, icon)
+    label(mut out, atlas, "${rounded(p.temp)}°C", x + 44.0, 93.0, FORE, .Title, 1.02)
+    label(mut out, atlas, condition, x + CONTENT, 80.0, FORE, .Strong, 0.95, true)
+    let wind = "${std.text.fmt_f64_fixed(p.wind, 1)} m/s"
+    let extra = if p.rain is .Some(mm) { "$wind   /   ${std.text.fmt_f64_fixed(mm, 1)} mm" } else { wind }
+    label(mut out, atlas, extra, x + CONTENT, 97.0, SOFT, .Body, 0.88, true)
+    rect(mut out, x, 110.0, CONTENT, 0.5, 0.0, HAIRLINE)
+    let days = f.days(now)
+    for i in 0..days.len() {
+        let d = days[i]
+        let center = x + 28.0 + i.to_f32() * 56.0
+        centered(mut out, atlas, d.day, center, 127.0, SOFT, 0.87)
+        let (_, image) = sky(d.symbol)
+        rect(mut out, center - 11.0, 132.0, 22.0, 22.0, 0.0, FORE, image)
+        let high = "${d.high}°"
+        let low = "${d.low}°"
+        let scale: f32 = if text_width(atlas, .Body, "$high $low") > 56.0 { 0.71 } else { 0.88 }
+        let start = center - text_width(atlas, .Body, "$high $low") * scale / 2.0
+        label(mut out, atlas, high, start, 172.0, FORE, .Body, scale)
+        label(mut out, atlas, low, start + text_width(atlas, .Body, "$high ") * scale, 172.0, MUTED, .Body, scale)
+    }
+    footer(mut out, atlas, x, 185.0, "MET Norway  /  yr.no", f.checked)
+}

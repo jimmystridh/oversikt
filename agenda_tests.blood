@@ -1,0 +1,58 @@
+namespace oversikt
+
+test "read only calendar accounts and the named location from the deck configuration" {
+    let settings = LocalSettings.parse(r#"
+[location]
+name = "Oslo"
+latitude = 59.9139
+longitude = 10.7522
+[meetings]
+accounts = ["a@example.org", "b@example.org"]
+[ignored]
+accounts = ["wrong"]
+"#)
+    assert settings.accounts.len() == 2 && settings.name == "Oslo"
+    assert settings.saved is .Some(pos) && pos.query() == "lat=59.91&lon=10.75"
+    assert LocalSettings.parse("[location]\nlatitude = 91\nlongitude = 5").saved.is_none()
+    assert LocalSettings.parse("").accounts.is_empty()
+}
+
+test "calendar filters personal blocks, all-day, ended, declined and cancelled events" {
+    let raw = r#"[
+      {"status":"cancelled"},
+      {"eventType":"focusTime"},
+      {"start":{"date":"2026-01-01"}},
+      {"start":{"dateTime":"1970-01-01T10:00:00Z"},"end":{"dateTime":"1970-01-01T11:00:00Z"}},
+      {"start":{"dateTime":"1970-01-01T00:00:00Z"},"end":{"dateTime":"1970-01-01T00:10:00Z"},"attendees":[{}]},
+      {"start":{"dateTime":"1970-01-01T10:00:00Z"},"end":{"dateTime":"1970-01-01T11:00:00Z"},"attendees":[{},{"self":true,"responseStatus":"declined"}]},
+      {"start":{"dateTime":"1970-01-01T01:00:00+01:00"},"end":{"dateTime":"1970-01-01T01:30:00+01:00"},"summary":"Team\nsync","conferenceData":{"entryPoints":[{"entryPointType":"video","uri":"https://meet.google.com/abc-defg-hij?authuser=1"}]}},
+      {"start":{"dateTime":"1970-01-01T10:00:00Z"},"end":{"dateTime":"1970-01-01T11:00:00Z"},"attendees":[{"self":true},{}]}
+    ]"#
+    let events = calendar(raw, 600)?
+    assert events.len() == 2 && events[0].start == 0 && events[0].end == 1800
+    assert events[0].link == "https://meet.google.com/abc-defg-hij" && events[0].title == "Team sync"
+    assert events[1].link.is_empty() && events[1].title == "Busy"
+}
+
+test "duplicate invitations merge while recurring events stay separate and roll forward" {
+    let a = Agenda {}
+    let first = Meeting { title: "Day 1", start: 1000, end: 1900, uid: "repeat" }
+    let linked = Meeting { link: "https://meet.google.com/abc-defg-hij", ..first.clone() }
+    a.include(Meeting { title: "Day 2", start: 87400, end: 88300, ..linked.clone() })
+    a.include(first.clone())
+    a.include(linked.clone())
+    a.include(Meeting { uid: "different", ..linked.clone() })
+    assert a.items.len() == 2 && a.items[0].link == linked.link
+    assert a.upcoming(1100).len() == 2 && a.upcoming(1900)[0] == 1
+    assert a.upcoming(88300).is_empty()
+    assert starts_in(1900, 1899) == "IN 1M" && starts_in(1900, 1900) == "NOW"
+}
+
+test "only verified Google Meet paths can launch from the join button" {
+    for invalid in ["http://meet.google.com/abc-defg-hij", "https://meet.google.com.evil/abc-defg-hij",
+                   "https://meet.google.com/abc-defg-hij/../other", "file:///test", "https://meet.google.com/a"] {
+        assert meet_link(invalid).is_empty()
+    }
+    assert join_hit(Point { x: 254, y: 76 })
+    assert !join_hit(Point { x: 62, y: 70 })
+}

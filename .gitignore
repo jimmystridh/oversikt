@@ -1,0 +1,12 @@
+/.blood/
+/build/
+.DS_Store
+.env
+.env.*
+*.pem
+*.p12
+/config.toml
+/layout.json
+/forecast.json
+/codex-account-snapshots.json
+/claude-code-stats-cache.json

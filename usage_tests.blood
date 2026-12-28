@@ -1,0 +1,55 @@
+namespace oversikt
+
+test "Codex uses the latest account without combining its windows with another account" {
+    let r = codex(r#"{"records":[{"snapshot":{"updatedAt":20.1,"primary":null,"secondary":{"usedPercent":13,"resetsAt":400.1,"windowMinutes":10080},"accountEmail":"dev@example.com","loginMethod":"Pro"}},{"snapshot":{"updatedAt":1,"primary":{"usedPercent":7}}}]}"#)?
+    assert r.limits.len() == 1
+    assert r.limits[0].label == "Weekly window"
+    assert r.limits[0].used == 13.0
+    assert r.limits[0].reset == .Some(COCOA_EPOCH + 400)
+    assert r.detail == "dev@example.com (Pro)"
+}
+
+test "Claude skips absent model windows and distinguishes zero from missing" {
+    let r = claude(r#"{"cached_at":"2026-12-28T07:00:11.887686+00:00","response":{"five_hour":{"utilization":0,"resets_at":null},"seven_day":null,"seven_day_sonnet":{"utilization":null},"seven_day_opus":{"utilization":103,"resets_at":"2026-12-28T09:00:11+01:00"},"extra_usage":{"is_enabled":true,"utilization":14}},"cost_data":{"last_30d_cost_usd":47.5}}"#)?
+    assert r.limits.len() == 2
+    assert r.limits[0].used == 0.0 && r.limits[0].reset is .None
+    assert r.limits[1].used == 100.0 && r.limits[1].label == "Opus"
+    assert r.limits[1].reset == .Some(r.updated + 3600)
+    assert r.detail == "$$47.50 / 30d  /  Extra 14%"
+}
+
+test "malformed readings cannot silently turn into zero usage" {
+    let bad: Option<Reading> = try codex("{")
+    assert bad.is_none()
+    let bad: Option<Reading> = try claude(r#"{"cached_at":"yesterday","response":{}}"#)
+    assert bad.is_none()
+    let bad: Option<Reading> = try codex(r#"{"records":[{"snapshot":{"updatedAt":1e30}}]}"#)
+    assert bad.is_none()
+}
+
+test "reset countdowns omit empty units" {
+    assert duration(-1) == "0m"
+    assert duration(59) == "59m"
+    assert duration(60) == "1h"
+    assert duration(1441) == "1d 1m"
+    assert duration(1623) == "1d 3h 3m"
+}
+
+test "pace uses elapsed time, the three percent threshold and the two point tolerance" {
+    let w = Limit { label: "Session", used: 75.0, minutes: 300, reset: .Some(18000) }
+    assert w.pace(300) is .None
+    assert w.pace(18000) is .None
+    assert w.pace(9000) is .Some(p) && p.expected == 50.0 && !p.lasts
+    assert w.pace(9000) is .Some(p) && p.label == "25% in deficit" && p.forecast == "Runs out in 50m"
+    w.used = 48.0
+    assert w.pace(9000) is .Some(even) && even.label == "On pace"
+    w.used = 0.0
+    assert w.pace(9000) is .Some(low) && low.lasts && low.label == "50% in reserve"
+}
+
+test "Codex pace uses reported durations and standard windows for older snapshots" {
+    let r = codex(r#"{"records":[{"snapshot":{"updatedAt":1,"primary":{"usedPercent":25,"resetsAt":9000},"secondary":{"usedPercent":20,"windowMinutes":120,"resetsAt":3600},"tertiary":{"usedPercent":10,"resetsAt":60}}}]}"#)?
+    assert r.limits[0].pace(COCOA_EPOCH) is .Some(p) && p.label == "25% in reserve" && p.lasts
+    assert r.limits[1].pace(COCOA_EPOCH) is .Some(q) && q.expected == 50.0
+    assert r.limits[2].pace(COCOA_EPOCH) is .None
+}

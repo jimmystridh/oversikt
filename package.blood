@@ -1,0 +1,46 @@
+Package {
+    name: "oversikt"
+    version: "0.1.0"
+    toolchain: "0.0.25"
+    entry: "oversikt.main"
+    caps: [.Env, .Stdio, .Fs, .Clock, .Process]
+    deps: [
+        Dep {
+            name: "bloodkit"
+            source: .Git { url: "https://github.com/rastreus/bloodkit.git", rev: "ea7c5f64ba8772429fc9b15a5ca4adfaccbab489" }
+            allow_ffi: true
+            caps: [.Env, .Stdio]
+        }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "NSNotificationCenter", "defaultCenter", "addObserver:selector:name:object:", "removeObserver:", "occlusionState", "oversikt_visibility",
+            "accessibilityDisplayShouldReduceMotion", "setAlphaValue:", "alphaValue",
+            "CLLocationManager", "authorizationStatus", "setDesiredAccuracy:",
+            "setDelegate:", "requestLocation", "stopUpdatingLocation", "location", "coordinate", "horizontalAccuracy",
+            "timestamp", "timeIntervalSince1970", "oversikt_location", "NSWorkspace", "sharedWorkspace",
+            "NSURL", "URLWithString:", "openURL:",
+            "NSView", "addSubview:", "setFrameOrigin:", "NSPanel", "NSVisualEffectView", "initWithFrame:", "setBlendingMode:", "setMaterial:", "setState:",
+            "setContentView:", "setFrame:display:", "setHidesOnDeactivate:", "setMovable:", "orderOut:",
+            "locationInWindow", "convertPointToScreen:",
+            "NSBezierPath", "moveToPoint:", "lineToPoint:", "CGPath", "whiteColor", "CGColor",
+            "CAShapeLayer", "setPath:", "setStrokeColor:", "setOpacity:", "setFrame:", "layer",
+            "addSublayer:", "removeFromSuperlayer", "superlayer", "path",
+            "CreateEvent", "SetEventParameter", "SendEventToEventTarget", "ReleaseEvent",
+            "menu", "performActionForItemAtIndex:", "level", "ignoresMouseEvents", "blendingMode", "state",
+            "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
+            "GetApplicationEventTarget", "RegisterEventHotKey", "UnregisterEventHotKey", "InstallEventHandler",
+            "RemoveEventHandler", "GetEventParameter", "oversikt_hotkey", "oversikt_menu",
+            "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:",
+            "postEvent:atStart:", "subtype", "data1", "NSObject", "objc_allocateClassPair", "objc_registerClassPair",
+            "class_addMethod", "setTarget:", "setTag:", "tag", "separatorItem",
+            "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "setClearColor:", "NSScreen", "screens", "visibleFrame", "setFrameTopLeftPoint:", "NSColor", "clearColor",
+            "setOpaque:", "setBackgroundColor:", "setHasShadow:", "setIgnoresMouseEvents:",
+            "CGWindowLevelForKey", "setLevel:", "setCollectionBehavior:", "orderFrontRegardless",
+            "NSStatusBar", "systemStatusBar", "statusItemWithLength:", "button", "setMenu:", "setToolTip:",
+        ]
+        macos: Link { frameworks: ["Cocoa", "CoreLocation", "Carbon", "Metal", "QuartzCore", "CoreText", "CoreGraphics"] }
+    }
+}

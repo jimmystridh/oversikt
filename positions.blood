@@ -1,0 +1,168 @@
+namespace oversikt
+
+const GRID: i64 = 24
+
+@derive(Copy, Eq, std.Json)
+struct Point {
+    x: i64
+    y: i64
+}
+
+@derive(Copy, Eq, std.Json)
+enum Widget { Codex, Claude, TimeMachine, Weather, Meeting }
+
+fn widgets() -> Vec<Widget> { [Widget.Claude, Widget.Codex, Widget.TimeMachine, Widget.Weather, Widget.Meeting] }
+
+@derive(Eq, std.Json)
+struct Positions {
+    codex: Point = Point { x: 24, y: 24 }
+    claude: Point = Point { x: 360, y: 24 }
+    time_machine: Point = Point { x: 24, y: 264 }
+    weather: Point = Point { x: 696, y: 24 }
+    meeting: Point = Point { x: 696, y: 240 }
+    order: Vec<Widget> = widgets()
+}
+
+fn Positions.raise(mut p: Positions, w: Widget) {
+    for i in 0..p.order.len() {
+        if p.order[i] != w { continue }
+        let j = i
+        while j > 0 {
+            p.order.swap(j, j - 1)
+            j -= 1
+        }
+        return
+    }
+}
+
+@derive(Copy, std.Json)
+struct ThreeWidgets {
+    codex: Point
+    claude: Point
+    time_machine: Point
+    front: Widget
+    middle: Widget
+}
+
+@derive(Copy, std.Json)
+struct LegacyPositions {
+    codex: Point
+    claude: Point
+    codex_front: bool
+}
+
+fn positions_path(home: str) -> str {
+    std.path.join(home, "Library/Application Support/Oversikt/layout.json")
+}
+
+fn Positions.load(home: str) -> Positions needs { std.sys.Fs } {
+    let json = std.sys.Fs.read_text(positions_path(home)) ?? ""
+    if (try std.json.decode<ThreeWidgets>(json)) is .Ok(old) {
+        let p = Positions { codex: old.codex, claude: old.claude, time_machine: old.time_machine }
+        p.raise(old.middle)
+        p.raise(old.front)
+        return p
+    }
+    if (try std.json.decode<LegacyPositions>(json)) is .Ok(old) {
+        let p = Positions { codex: old.codex, claude: old.claude }
+        if old.codex_front { p.raise(.Codex) }
+        return p
+    }
+    if (try std.json.decode<Positions>(json)) is .Ok(saved) {
+        let p = move saved
+        let expected = widgets()
+        for w in expected {
+            if p.order.len() != expected.len() || !p.order.contains(w) {
+                p.order = widgets()
+                break
+            }
+        }
+        return p
+    }
+    Positions {}
+}
+
+fn Positions.save(p: Positions, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(home, "Library/Application Support/Oversikt"))?
+    std.sys.write_text(positions_path(home), std.json.encode(p))?
+}
+
+@derive(Copy)
+struct Bounds {
+    width: i64
+    height: i64
+    codex_height: i64 = 0
+    claude_height: i64 = 0
+    backup_height: i64 = 0
+    weather_height: i64 = 0
+    meeting_height: i64 = 0
+}
+
+fn Bounds.height_of(b: Bounds, widget: Widget) -> i64 {
+    match widget {
+        .Codex => b.codex_height
+        .Claude => b.claude_height
+        .TimeMachine => b.backup_height
+        .Weather => b.weather_height
+        .Meeting => b.meeting_height
+    }
+}
+
+fn place_axis(value: i64, limit: i64, snap: bool) -> i64 {
+    let edge = std.num.max(0, limit)
+    let x = std.num.clamp(value, 0, edge)
+    if !snap { return x }
+    let lower = (x / GRID) * GRID
+    let upper = std.num.min(lower + GRID, edge)
+    if x - lower < upper - x { lower } else { upper }
+}
+
+fn Bounds.fit(b: Bounds, p: Point, widget: Widget, snap: bool = false) -> Point {
+    Point {
+        x: place_axis(p.x, b.width - CARD_WIDTH.to_i64(), snap)
+        y: place_axis(p.y, b.height - b.height_of(widget), snap)
+    }
+}
+
+fn Positions.origin(p: Positions, widget: Widget, b: Bounds) -> Point {
+    let point = match widget {
+        .Codex => p.codex
+        .Claude => p.claude
+        .TimeMachine => p.time_machine
+        .Weather => p.weather
+        .Meeting => p.meeting
+    }
+    b.fit(point, widget)
+}
+
+@derive(Copy)
+struct Drag {
+    source: Widget
+    offset: Point
+    pressed: Point
+    moved: bool = false
+}
+
+fn Positions.grab(p: Positions, cursor: Point, b: Bounds) -> Option<Drag> {
+    for source in p.order {
+        let start = p.origin(source, b)
+        let dx = cursor.x - start.x
+        let dy = cursor.y - start.y
+        if dx >= 0 && dx < CARD_WIDTH.to_i64() && dy >= 0 && dy < b.height_of(source) {
+            return .Some(Drag { source, offset: Point { x: dx, y: dy }, pressed: cursor })
+        }
+    }
+    .None
+}
+
+fn Positions.follow(mut p: Positions, drag: Drag, cursor: Point, b: Bounds, snap: bool = true) {
+    let raw = Point { x: cursor.x - drag.offset.x, y: cursor.y - drag.offset.y }
+    let next = b.fit(raw, drag.source, snap)
+    match drag.source {
+        .Codex => { p.codex = next }
+        .Claude => { p.claude = next }
+        .TimeMachine => { p.time_machine = next }
+        .Weather => { p.weather = next }
+        .Meeting => { p.meeting = next }
+    }
+}

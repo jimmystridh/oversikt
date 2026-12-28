@@ -1,0 +1,69 @@
+namespace oversikt
+
+fn backup_progress(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, b: Backup, x: f32, y: f32) -> f32 {
+    label(mut out, atlas, b.phase, x, y + 10.0, FORE, .Strong, 0.92)
+    let baseline = y + 28.0
+    if b.percent is .Some(pct) {
+        label(mut out, atlas, "${rounded(pct)}%", x + CONTENT, y + 10.0, GREEN, .Strong, 0.92, true)
+        bar(mut out, x, y + 17.0, CONTENT, 6.0, pct, BACKUP_BAR)
+        baseline += 10.0
+    }
+    if b.copied > 0 {
+        label(mut out, atlas, "${storage_size(b.copied)} copied", x, baseline, SOFT, .Body, 0.89)
+    }
+    if b.remaining > 0 {
+        let eta = if b.remaining < 60 { "< 1m" } else { duration((b.remaining + 30) / 60) }
+        label(mut out, atlas, "$eta left", x + CONTENT, baseline, MUTED, .Body, 0.89, true)
+    }
+    if b.remaining == 0 && b.copied == 0 { baseline -= 15.0 }
+    baseline + 10.0
+}
+
+fn disk_row(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, d: BackupDisk, x: f32, y: f32, compact: bool) {
+    let state = if d.active { "Active" } else if d.mounted { "Mounted" } else { "Not mounted" }
+    let ink = if d.active { GREEN } else if d.mounted { SOFT } else { MUTED }
+    let room = CONTENT - atlas.width(.Body, state) * 0.88 - 20.0
+    rect(mut out, x, y + 5.0, 5.0, 5.0, 2.5, ink)
+    label(mut out, atlas, fit(atlas, d.name, room), x + 11.0, y + 11.0, FORE, .Body, 0.96)
+    label(mut out, atlas, state, x + CONTENT, y + 11.0, ink, .Body, 0.88, true)
+    if compact { return }
+    let info: Vec<str> = []
+    if !d.kind.is_empty() { info.push(d.kind.clone()) }
+    if d.free is .Some(free) && free >= 0 { info.push("${storage_size(free)} free") }
+    if d.encrypted is .Some(enc) { info.push(if enc { "Encrypted" } else { "Unencrypted" }) }
+    label(mut out, atlas, fit(atlas, std.text.join(info, "  /  "), CONTENT), x + 11.0, y + 25.0, MUTED, .Body, 0.83)
+}
+
+fn backup_card(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, top: f32, b: Backup, demo: bool) needs { std.sys.Clock } {
+    let start = out.len()
+    let x = 24.0 + PAD
+    rect(mut out, 24.0, top, CARD_WIDTH, 0.0, 14.0, GREEN, bloodkit.GLASS)
+    header(mut out, atlas, x, top, "Time Machine", CLOCK, GREEN, if demo { "DEMO" } else { b.state() })
+    let y = top + 43.0
+    if b.running { y = backup_progress(mut out, atlas, b, x, y) }
+    if b.disks.is_empty() && !b.running {
+        let message = if b.problem.is_empty() { "No backup disks configured" } else { b.problem }
+        label(mut out, atlas, message, x, y + 10.0, SOFT, .Body, 0.92)
+        y += 24.0
+    }
+    let count = b.disks.len()
+    let detail = if count == 0 { "" } else if count == 1 { "1 destination" } else { "$count destinations" }
+    let room = HEIGHT - 24.0 - y - 31.0
+    let compact = count.to_f32() * 31.0 > room
+    let row_height: f32 = if compact { 21.0 } else { 31.0 }
+    for i in 0..count {
+        if row_height > room - i.to_f32() * row_height {
+            detail = "$i of $count destinations"
+            break
+        }
+        let d = b.disks[i]
+        disk_row(mut out, atlas, d, x, y, compact)
+        if !d.last.is_empty() { detail = "Last backup ${d.last}" }
+        y += row_height
+    }
+    if b.updated > 0 {
+        footer(mut out, atlas, x, y, detail, b.updated)
+        y += 31.0
+    }
+    out[start].h = y - top
+}

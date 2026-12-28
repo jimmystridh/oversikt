@@ -1,0 +1,65 @@
+namespace oversikt
+
+const VIOLET: bloodkit.Ink = bloodkit.Ink { r: 0.73, g: 0.62, b: 1.0, a: 1.0 }
+const JOIN_X: i64 = 214
+const JOIN_Y: i64 = 63
+const JOIN_WIDTH: i64 = 82
+const JOIN_HEIGHT: i64 = 25
+
+fn join_hit(p: Point) -> bool {
+    p.x >= JOIN_X && p.x < JOIN_X + JOIN_WIDTH && p.y >= JOIN_Y && p.y < JOIN_Y + JOIN_HEIGHT
+}
+
+fn day_label(at: i64, now: i64) -> str needs { std.sys.Clock } {
+    let date = local_time(at)
+    let today = local_time(now).date
+    if date.date == today { return "Today" }
+    if date.date == std.time.add_days(today, 1) { return "Tomorrow" }
+    std.time.format_civil(date, "%a %d %b")
+}
+
+fn starts_in(start: i64, now: i64) -> str {
+    if start <= now { return "NOW" }
+    let mins = (start - now + 59) / 60
+    if mins < 60 { return "IN ${mins}M" }
+    if mins < 1440 { return "IN ${mins / 60}H ${mins % 60}M" }
+    "IN ${mins / 1440}D ${mins % 1440 / 60}H"
+}
+
+fn meeting_card(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, left: f32, top: f32, a: Agenda, now: i64, demo: bool)
+    -> str needs { std.sys.Clock } {
+    let x = left + PAD
+    let rows = a.upcoming(now)
+    let state = if demo { "DEMO" } else if a.updated == 0 { "WAITING" } else if a.failed > 0 { if a.updated > 0 && now - a.updated >= 180 { "CACHED" } else { "PARTIAL" } }
+        else if rows.is_empty() { "CLEAR" }
+        else { starts_in(a.items[rows[0]].start, now) }
+    rect(mut out, left, top, CARD_WIDTH, 144.0, 14.0, VIOLET, bloodkit.GLASS)
+    header(mut out, atlas, x, top, "Next Meeting", 8.0, VIOLET, state)
+    if rows.is_empty() {
+        label(mut out, atlas, a.message, x, top + 73.0, SOFT)
+        if a.updated > 0 { footer(mut out, atlas, x, top + 113.0, "Google Calendar", a.updated) }
+        return ""
+    }
+    let next = a.items[rows[0]]
+    let when = "${day_label(next.start, now)}   ${clock_label(next.start)} – ${clock_label(next.end)}"
+    label(mut out, atlas, fit(atlas, next.title, CONTENT / 1.25), x, top + 54.0, FORE, .Strong, 1.07)
+    label(mut out, atlas, when, x, top + 80.0, SOFT, .Body, 0.96)
+    if !next.link.is_empty() {
+        let button = left + JOIN_X.to_f32()
+        rect(mut out, button, top + JOIN_Y.to_f32(), JOIN_WIDTH.to_f32(), JOIN_HEIGHT.to_f32(), 8.0,
+             bloodkit.Ink { r: 0.64, g: 0.48, b: 1.0, a: 0.22 })
+        centered(mut out, atlas, "Join Meet", button + 41.0, top + 79.0, VIOLET, 0.96)
+    }
+    rect(mut out, x, top + 97.0, CONTENT, 0.5, 0.0, HAIRLINE)
+    if rows.len() > 1 {
+        let after = a.items[rows[1]]
+        let time = "${day_label(after.start, now)}   ${clock_label(after.start)}"
+        label(mut out, atlas, "Then", x, top + 117.0, MUTED, .Body, 0.85)
+        label(mut out, atlas, fit(atlas, after.title, CONTENT - 38.0), x + 36.0, top + 117.0, SOFT, .Body, 0.94)
+        label(mut out, atlas, time, x + 36.0, top + 131.0, MUTED, .Body, 0.83)
+    } else {
+        label(mut out, atlas, "Google Calendar", x, top + 122.0, MUTED, .Body, 0.88)
+        label(mut out, atlas, "Updated ${clock_label(a.updated)}", x + CONTENT, top + 122.0, MUTED, .Body, 0.88, true)
+    }
+    if demo { "" } else { next.link.clone() }
+}

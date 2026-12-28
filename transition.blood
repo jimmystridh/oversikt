@@ -1,0 +1,55 @@
+namespace oversikt
+
+const REVEAL_NS: u64 = 160_000_000
+
+@derive(Copy)
+struct Reveal {
+    elapsed: u64 = 0
+    last: u64 = 0
+    reduced: bool = false
+}
+
+fn Reveal.progress(r: Reveal) -> f64 {
+    r.elapsed.to_f64() / REVEAL_NS.to_f64()
+}
+
+fn Reveal.drop(r: Reveal) -> i64 {
+    if r.reduced { 0 } else { rounded(44.0 * (1.0 - r.progress())) }
+}
+
+fn Board.levels(b: Board, raised: bool) needs { Desktop } {
+    let level = Desktop.level_for(if raised { MODAL_PANEL_KEY } else { DESKTOP_KEY }).to_i64() + 1
+    for w in b.positions.order { Desktop.level(b.pane(w).window, level) }
+    b.show_cards()
+}
+
+fn Board.frame_overlay(mut b: Board) needs { Desktop, bloodkit.Metal } {
+    let t = b.reveal.progress()
+    Desktop.alpha(b.panel, t)
+    let resting = !b.raised && t == 0.0
+    if resting {
+        Desktop.hide(b.panel, .None)
+        b.levels(false)
+    }
+    let opacity = if resting { 1.0 } else { t }
+    for w in b.positions.order { Desktop.alpha(b.pane(w).window, opacity) }
+    b.place()
+}
+
+fn Board.tick(mut b: Board, now: u64) needs { Desktop, bloodkit.Metal } {
+    if b.reveal.last == 0 { return }
+    let delta = std.num.min(now - b.reveal.last, REVEAL_NS)
+    let elapsed = b.reveal.elapsed
+    b.reveal.elapsed = if b.raised { std.num.min(elapsed + delta, REVEAL_NS) }
+        else { elapsed - std.num.min(delta, elapsed) }
+    let target: u64 = if b.raised { REVEAL_NS } else { 0 }
+    b.reveal.last = if b.reveal.elapsed == target { 0 } else { now }
+    b.frame_overlay()
+}
+
+fn Board.settle(mut b: Board) needs { Desktop, bloodkit.Metal } {
+    if b.reveal.last == 0 { return }
+    b.reveal.elapsed = if b.raised { REVEAL_NS } else { 0 }
+    b.reveal.last = 0
+    b.frame_overlay()
+}

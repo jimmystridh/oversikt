@@ -1,0 +1,40 @@
+namespace oversikt
+
+const FORECAST_SAMPLE: str = r#"{"properties":{"timeseries":[
+    {"time":"1970-01-01T00:00:00Z","data":{"instant":{"details":{"air_temperature":5.1,"wind_speed":2.4}},"next_1_hours":{"summary":{"symbol_code":"rain"},"details":{"precipitation_amount":0.8}}}},
+    {"time":"1970-01-02T03:00:00Z","data":{"instant":{"details":{"air_temperature":-2}},"next_1_hours":{"summary":{"symbol_code":"clearsky_night"}}}},
+    {"time":"1970-01-02T12:00:00Z","data":{"instant":{"details":{"air_temperature":4}},"next_6_hours":{"summary":{"symbol_code":"partlycloudy_day"}}}},
+    {"time":"1970-01-02T18:00:00Z","data":{"instant":{"details":{"air_temperature":7}}}},
+    {"time":"1970-01-03T12:00:00Z","data":{"instant":{"details":{"air_temperature":2}},"next_6_hours":{"summary":{"symbol_code":"snow"}}}}
+]}}"#
+
+test "Yr hourly conditions and local days use the symbol nearest noon and daily extremes" {
+    let f = Forecast { points: forecast_points(FORECAST_SAMPLE)? }
+    assert f.at(600) == .Some(0) && f.at(90000).is_none()
+    assert f.points[0].rain == .Some(0.8) && f.points[0].wind == 2.4
+    let days = provide { std.sys.Clock.Fixed } { f.days(600) }
+    assert days.len() == 2 && days[0].day == "Fri"
+    assert days[0].high == 7 && days[0].low == -2 && days[0].symbol == "partlycloudy_day"
+    assert days[1].symbol == "snow"
+    assert glyph_index(176) != 31 && glyph_index(246) != 31
+}
+
+test "conditional weather requests respect expiry, preserve good data and stay location specific" {
+    let modified = "Thu, 01 Jan 1970 01:00:00 GMT"
+    let expiry = "Thu, 01 Jan 1970 04:00:00 GMT"
+    let f = Forecast {}
+    let query = "lat=58.00&lon=12.00"
+    assert f.accept("$FORECAST_SAMPLE${META}200\n$modified\n$expiry\nend", query, 3620, 3600)
+    assert f.expires == 14400 && f.modified == modified
+    let unchanged = "${META}304\n\n\nend"
+    assert !f.accept(unchanged, "lat=0&lon=0", 14500, 3600)
+    assert f.accept(unchanged, query, 14500, 3600)
+    assert f.expires == 18100 && f.points.len() == 5 && f.modified == modified
+    assert !f.accept("invalid${META}200\n\n\nend", query, 20000, 3600)
+    assert f.checked == 14500
+    provide { std.sys.MemFs } {
+        f.save("/home")?
+        let saved = Forecast.load("/home")
+        assert saved.points.len() == 5 && saved.query == query && saved.expires == f.expires
+    }
+}

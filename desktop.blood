@@ -1,0 +1,223 @@
+namespace oversikt
+
+extern service Desktop {
+    @objc_class("CLLocationManager") fn location_manager() -> objc.ObjcClass
+    @objc("authorizationStatus") fn authorization(manager: bloodkit.Obj) -> i32
+    @objc("setDesiredAccuracy:") fn accuracy(manager: bloodkit.Obj, meters: f64)
+    @objc("setDelegate:") fn delegate(manager: bloodkit.Obj, delegate: Option<bloodkit.Obj>)
+    @objc("requestLocation") fn request_location(manager: bloodkit.Obj)
+    @objc("stopUpdatingLocation") fn stop_location(manager: bloodkit.Obj)
+    @objc("location") fn fix(manager: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("coordinate") fn coordinate(fix: bloodkit.Obj) -> Coordinates
+    @objc("horizontalAccuracy") fn uncertainty(fix: bloodkit.Obj) -> f64
+    @objc("timestamp") fn timestamp(fix: bloodkit.Obj) -> bloodkit.Obj
+    @objc("timeIntervalSince1970") fn unix(date: bloodkit.Obj) -> f64
+    @c_symbol("oversikt_location")
+    fn location_callback() -> std.ffi.CFn<fn(bloodkit.Obj, objc.ObjcSel, bloodkit.Obj, bloodkit.Obj) -> ()>
+    fn add_callback(cls: objc.ObjcClass, sel: objc.ObjcSel,
+                    imp: std.ffi.CFn<fn(bloodkit.Obj, objc.ObjcSel, bloodkit.Obj, bloodkit.Obj) -> ()>,
+                    types: std.ffi.CStr) -> bool = "class_addMethod"
+    @objc_class("NSWorkspace") fn workspace_class() -> objc.ObjcClass
+    @objc("sharedWorkspace") fn workspace(c: objc.ObjcClass) -> bloodkit.Obj
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(workspace: bloodkit.Obj) -> bool
+    @objc("setAlphaValue:") fn alpha(window: bloodkit.Obj, value: f64)
+    @objc_class("NSURL") fn url_class() -> objc.ObjcClass
+    @objc("URLWithString:") fn url(c: objc.ObjcClass, value: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("openURL:") fn visit(workspace: bloodkit.Obj, url: bloodkit.Obj) -> bool
+
+    @objc_class("NSScreen") fn screen_class() -> objc.ObjcClass
+    @objc("screens") fn screens(c: objc.ObjcClass) -> bloodkit.Obj
+    @objc("visibleFrame") fn visible(screen: bloodkit.Obj) -> objc.CgRect
+    @objc("setFrameTopLeftPoint:") fn top_left(window: bloodkit.Obj, move point: objc.CgPoint)
+    @objc_class("NSColor") fn color_class() -> objc.ObjcClass
+    @objc("clearColor") fn clear(c: objc.ObjcClass) -> bloodkit.Obj
+    @objc("setOpaque:") fn opaque(o: bloodkit.Obj, opaque: bool)
+    @objc("setBackgroundColor:") fn background(window: bloodkit.Obj, color: bloodkit.Obj)
+    @objc("setHasShadow:") fn shadow(window: bloodkit.Obj, enabled: bool)
+    @objc("setIgnoresMouseEvents:") fn click_through(window: bloodkit.Obj, enabled: bool)
+    fn level_for(key: i32) -> i32 = "CGWindowLevelForKey"
+    @objc("setLevel:") fn level(window: bloodkit.Obj, value: i64)
+    @objc("setCollectionBehavior:") fn behavior(window: bloodkit.Obj, flags: u64)
+    @objc("orderFrontRegardless") fn show(window: bloodkit.Obj)
+
+    @objc_class("NSStatusBar") fn bar_class() -> objc.ObjcClass
+    @objc("systemStatusBar") fn bar(c: objc.ObjcClass) -> bloodkit.Obj
+    @objc("statusItemWithLength:") fn item(bar: bloodkit.Obj, length: f64) -> bloodkit.Obj
+    @objc("button") fn button(item: bloodkit.Obj) -> bloodkit.Obj
+    @objc("setMenu:") fn menu(item: bloodkit.Obj, menu: bloodkit.Obj)
+    @objc("setToolTip:") fn tooltip(button: bloodkit.Obj, text: bloodkit.Obj)
+    @objc_class("NSPanel") fn panel() -> objc.ObjcClass
+    @objc_class("NSVisualEffectView") fn effect() -> objc.ObjcClass
+    @objc_class("NSView") fn view_class() -> objc.ObjcClass
+    @objc("addSubview:") fn add_view(parent: bloodkit.Obj, view: bloodkit.Obj)
+    @objc("setFrameOrigin:") fn view_origin(view: bloodkit.Obj, move point: objc.CgPoint)
+    @objc("initWithFrame:") fn init_view(view: bloodkit.Obj, move rect: objc.CgRect) -> bloodkit.Obj
+    @objc("setBlendingMode:") fn blend(view: bloodkit.Obj, mode: i64)
+    @objc("setMaterial:") fn material(view: bloodkit.Obj, material: i64)
+    @objc("setState:") fn state(view: bloodkit.Obj, state: i64)
+    @objc("setContentView:") fn set_content(window: bloodkit.Obj, view: bloodkit.Obj)
+    @objc("setFrame:display:") fn resize(window: bloodkit.Obj, move frame: objc.CgRect, display: bool)
+    @objc("setHidesOnDeactivate:") fn auto_hide(window: bloodkit.Obj, hides: bool)
+    @objc("setMovable:") fn movable(window: bloodkit.Obj, movable: bool)
+    @objc("orderOut:") fn hide(window: bloodkit.Obj, sender: Option<bloodkit.Obj>)
+    @objc("locationInWindow") fn location(event: bloodkit.Obj) -> objc.CgPoint
+    @objc("convertPointToScreen:") fn screen_point(window: bloodkit.Obj, move point: objc.CgPoint) -> objc.CgPoint
+
+    @objc_class("NSBezierPath") fn path_class() -> objc.ObjcClass
+    @objc("moveToPoint:") fn move_to(path: bloodkit.Obj, move point: objc.CgPoint)
+    @objc("lineToPoint:") fn line_to(path: bloodkit.Obj, move point: objc.CgPoint)
+    @objc("CGPath") fn cg_path(path: bloodkit.Obj) -> bloodkit.Obj
+    @objc("whiteColor") fn white(c: objc.ObjcClass) -> bloodkit.Obj
+    @objc("CGColor") fn cg_color(color: bloodkit.Obj) -> bloodkit.Obj
+    @objc_class("CAShapeLayer") fn shape_class() -> objc.ObjcClass
+    @objc("setPath:") fn path(layer: bloodkit.Obj, path: bloodkit.Obj)
+    @objc("setStrokeColor:") fn stroke(layer: bloodkit.Obj, color: bloodkit.Obj)
+    @objc("setOpacity:") fn opacity(layer: bloodkit.Obj, alpha: f32)
+    @objc("setFrame:") fn layer_frame(layer: bloodkit.Obj, move frame: objc.CgRect)
+    @objc("layer") fn layer(view: bloodkit.Obj) -> bloodkit.Obj
+    @objc("addSublayer:") fn attach(parent: bloodkit.Obj, child: bloodkit.Obj)
+    @objc("removeFromSuperlayer") fn detach(child: bloodkit.Obj)
+}
+
+const PANE_WIDTH: f32 = CARD_WIDTH + 48.0
+const DESKTOP_KEY: i32 = 2
+const MODAL_PANEL_KEY: i32 = 10
+// CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary
+const SPACES: u64 = 1 + 16 + 64 + 256
+
+fn primary_screen() -> bloodkit.Obj needs { Desktop, bloodkit.Metal } {
+    bloodkit.Metal.at(Desktop.screens(Desktop.screen_class()), 0)
+}
+
+fn transparent_window(w: bloodkit.Obj) needs { Desktop } {
+    Desktop.opaque(w, false)
+    Desktop.background(w, Desktop.clear(Desktop.color_class()))
+    Desktop.shadow(w, false)
+    Desktop.movable(w, false)
+    Desktop.behavior(w, SPACES)
+}
+
+fn blur_panel() -> bloodkit.Obj needs { Desktop, bloodkit.Mac, bloodkit.Metal } {
+    let frame = bloodkit.Mac.frame(primary_screen())
+    // A nonactivating panel leaves the previous app and its keyboard focus alone.
+    let w = bloodkit.Mac.init_window(bloodkit.Mac.alloc(Desktop.panel()), frame, 128, 2, false)
+    bloodkit.Mac.set_released_when_closed(w, false)
+    transparent_window(w)
+    Desktop.auto_hide(w, false)
+    Desktop.level(w, Desktop.level_for(MODAL_PANEL_KEY).to_i64())
+    let view = Desktop.init_view(bloodkit.Mac.alloc(Desktop.effect()), objc.CgRect.new(0.0, 0.0, frame.size.width, frame.size.height))
+    Desktop.blend(view, 0) // BehindWindow
+    Desktop.material(view, 13) // HUDWindow
+    Desktop.state(view, 1) // Active
+    bloodkit.Mac.set_wants_layer(view, true)
+    Desktop.set_content(w, view)
+    bloodkit.Mac.release(view)
+    w
+}
+
+fn grid_layer(panel: bloodkit.Obj) -> bloodkit.Obj needs { Desktop, bloodkit.Mac, bloodkit.Metal } {
+    let area = Desktop.visible(primary_screen())
+    let frame = bloodkit.Mac.frame(panel)
+    let width = area.size.width
+    let height = area.size.height
+    let lines = bloodkit.Mac.make(Desktop.path_class())
+    defer bloodkit.Mac.release(lines)
+    let x = GRID.to_f64()
+    while x < width {
+        Desktop.move_to(lines, objc.CgPoint.new(x, 0.0))
+        Desktop.line_to(lines, objc.CgPoint.new(x, height))
+        x += GRID.to_f64()
+    }
+    let y = height - GRID.to_f64()
+    while y > 0.0 {
+        Desktop.move_to(lines, objc.CgPoint.new(0.0, y))
+        Desktop.line_to(lines, objc.CgPoint.new(width, y))
+        y -= GRID.to_f64()
+    }
+    let grid = bloodkit.Mac.make(Desktop.shape_class())
+    Desktop.layer_frame(grid, objc.CgRect.new(area.origin.x - frame.origin.x, area.origin.y - frame.origin.y, width, height))
+    bloodkit.Metal.set_scale(grid, bloodkit.Mac.scale(panel))
+    Desktop.path(grid, Desktop.cg_path(lines))
+    Desktop.stroke(grid, Desktop.cg_color(Desktop.white(Desktop.color_class())))
+    Desktop.opacity(grid, 0.08)
+    Desktop.attach(Desktop.layer(bloodkit.Mac.content(panel)), grid)
+    grid
+}
+
+@derive(Copy)
+struct Pane {
+    view: bloodkit.Obj
+    window: bloodkit.Obj
+    layer: bloodkit.Obj
+    width: f32
+}
+
+fn Pane.open(preview: bool) -> Pane needs { Desktop, bloodkit.Mac, bloodkit.Metal } fails { bloodkit.Broken } {
+    let width = if preview { WIDTH } else { PANE_WIDTH }
+    let frame = objc.CgRect.new(0.0, 0.0, width.to_f64(), HEIGHT.to_f64())
+    let style: u64 = if preview { 3 } else { 0 }
+    let w = bloodkit.Mac.init_window(bloodkit.Mac.alloc(bloodkit.Mac.window_class()), frame, style, 2, false)
+    bloodkit.Mac.set_released_when_closed(w, false)
+    bloodkit.Mac.set_title(w, bloodkit.text("Översikt")?)
+    if preview {
+        bloodkit.Mac.center(w)
+    } else {
+        transparent_window(w)
+        Desktop.click_through(w, true)
+        Desktop.level(w, Desktop.level_for(DESKTOP_KEY).to_i64() + 1)
+    }
+    let layer = bloodkit.Mac.make(bloodkit.Metal.layer_class())
+    Desktop.opaque(layer, false)
+    let content = bloodkit.Mac.content(w)
+    let view = if preview { content } else {
+        let child = Desktop.init_view(bloodkit.Mac.alloc(Desktop.view_class()), frame)
+        Desktop.add_view(content, child)
+        bloodkit.Mac.release(child)
+        child
+    }
+    bloodkit.Mac.set_layer(view, layer)
+    bloodkit.Mac.set_wants_layer(view, true)
+    Pane { window: w, view, layer, width }
+}
+
+fn Pane.close(p: Pane) needs { bloodkit.Mac } {
+    bloodkit.Mac.release(p.window)
+    bloodkit.Mac.release(p.layer)
+}
+
+fn Pane.configure(p: Pane, surface: Surface) needs { bloodkit.Metal } {
+    let scale = surface.atlas.scale.to_f64()
+    bloodkit.Metal.set_device(p.layer, surface.device)
+    bloodkit.Metal.set_format(p.layer, BGRA8)
+    bloodkit.Metal.set_scale(p.layer, scale)
+    bloodkit.Metal.set_drawable_size(p.layer, objc.CgSize.new(p.width.to_f64() * scale, HEIGHT.to_f64() * scale))
+}
+
+fn Pane.fit_card(p: Pane, surface: Surface, height: f32) needs { Desktop, bloodkit.Mac, bloodkit.Metal } {
+    let frame = bloodkit.Mac.frame(p.window)
+    let h = height.to_f64() + 48.0
+    if frame.size.height != h {
+        frame.origin.y += frame.size.height - h
+        frame.size.height = h
+        Desktop.resize(p.window, frame, false)
+        Desktop.layer_frame(p.view, objc.CgRect.new(0.0, 0.0, frame.size.width, h))
+    }
+    let scale = surface.atlas.scale.to_f64()
+    bloodkit.Metal.set_drawable_size(p.layer, objc.CgSize.new(p.width.to_f64() * scale, h * scale))
+}
+
+fn Pane.paint(p: Pane, surface: Surface, quads: [bloodkit.Quad], height: f32 = HEIGHT) -> bool
+    needs { bloodkit.Metal, Attachment } fails { bloodkit.Broken } {
+    let .Some(d) = bloodkit.Metal.drawable(p.layer) else { return false }
+    surface.draw(quads, bloodkit.Metal.texture(d), .Some(d), p.width, height)?
+    true
+}
+
+fn Pane.place(p: Pane, area: objc.CgRect, origin: Point) needs { Desktop } {
+    let x = area.origin.x + origin.x.to_f64() - 24.0
+    // Keep the window below the menu bar and crop only the transparent shadow margin.
+    let inset = std.num.min(origin.y, 24).to_f64()
+    let y = area.origin.y + area.size.height - origin.y.to_f64() + inset
+    Desktop.view_origin(p.view, objc.CgPoint.new(0.0, 24.0 - inset))
+    Desktop.top_left(p.window, objc.CgPoint.new(x, y))
+}

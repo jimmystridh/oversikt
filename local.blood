@@ -1,0 +1,62 @@
+namespace oversikt
+
+fn local_time(seconds: i64) -> std.time.DateTime needs { std.sys.Clock } {
+    let ts = std.time.Timestamp { ns: seconds * 1_000_000_000 }
+    std.time.local(ts) ?? std.time.utc(ts)
+}
+
+fn clock_label(seconds: i64) -> str needs { std.sys.Clock } {
+    std.time.format_civil(local_time(seconds), "%H:%M")
+}
+
+@derive(Copy)
+@repr(C)
+struct Coordinates {
+    lat: f64
+    lon: f64
+}
+
+fn Coordinates.valid(c: Coordinates) -> bool {
+    c.lat >= -90.0 && c.lat <= 90.0 && c.lon >= -180.0 && c.lon <= 180.0
+}
+
+fn Coordinates.query(c: Coordinates) -> str {
+    "lat=${std.text.fmt_f64_fixed(c.lat, 2)}&lon=${std.text.fmt_f64_fixed(c.lon, 2)}"
+}
+
+struct LocalSettings {
+    accounts: Vec<str> = []
+    saved: Option<Coordinates> = .None
+    name: str = "Saved location"
+}
+
+// Only the one-line location and calendar settings from Command Center are needed.
+fn LocalSettings.parse(raw: str) -> LocalSettings {
+    let s = LocalSettings {}
+    let section = ""
+    let pos = Coordinates { lat: 100.0, lon: 200.0 }
+    for line in raw.lines() {
+        let row = line.trim()
+        if row.starts_with("[") {
+            section = row.clone()
+            continue
+        }
+        let .Ok(pair) = try std.text.split_once(row, "=") else { continue }
+        let key = pair.before.trim()
+        let value = pair.after.trim()
+        if section == "[meetings]" && key == "accounts" {
+            s.accounts = std.json.decode<Vec<str>>(value) ?? []
+        } else if section == "[location]" {
+            if key == "name" { s.name = std.json.decode<str>(value) ?? "Saved location" }
+            if key == "latitude" { pos.lat = std.num.parse_f64(value) ?? 100.0 }
+            if key == "longitude" { pos.lon = std.num.parse_f64(value) ?? 200.0 }
+        }
+    }
+    if pos.valid() { s.saved = .Some(pos) }
+    s
+}
+
+fn LocalSettings.load(home: str) -> LocalSettings needs { std.sys.Fs } {
+    let path = std.path.join(home, "Library/Application Support/streamdeckd/config.toml")
+    LocalSettings.parse(std.sys.Fs.read_text(path) ?? "")
+}

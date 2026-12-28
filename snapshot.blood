@@ -1,0 +1,37 @@
+namespace oversikt
+
+// Read the actual GPU output, with synthetic data even on a signed-in Mac.
+fn render_sample() -> image.Image needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, Attachment } fails { bloodkit.Broken } {
+    let surface = Surface.open(2.0)?
+    defer Surface.close(surface)
+    let w = WIDTH.to_u64() * 2
+    let h = HEIGHT.to_u64() * 2
+    let target = bloodkit.texture(surface.device, BGRA8, w, h, bloodkit.USAGE_TARGET, bloodkit.STORAGE_SHARED)?
+    defer bloodkit.Mac.release(target)
+    let now: i64 = 51632
+    let quads = provide { std.sys.Clock.Fixed } { layout(surface.atlas, Dashboard.sample(now), now) }
+    surface.draw(quads, target, .None)?
+    let pixels: Vec<u8> = Vec.filled(w * h * 4, 0)
+    Attachment.read(target, mut pixels, w * 4, bloodkit.Region { width: w, height: h }, 0)
+    // Metal uses premultiplied BGRA, PNG uses straight RGBA.
+    for i in 0..(w * h) {
+        let j = i * 4
+        let a = pixels[j + 3].to_u64()
+        if a == 0 { continue }
+        let b = pixels[j]
+        pixels[j] = straight(pixels[j + 2], a)
+        pixels[j + 1] = straight(pixels[j + 1], a)
+        pixels[j + 2] = straight(b, a)
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
+}
+
+fn straight(channel: u8, alpha: u64) -> u8 {
+    std.num.min((channel.to_u64() * 255 + alpha / 2) / alpha, 255).to_u8()
+}
+
+fn snapshot(path: str) needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, Attachment, std.sys.Fs } fails { bloodkit.Broken } {
+    let pixels = render_sample()?
+    let png = image.png_encode(pixels) catch { _ => fail bloodkit.Broken { why: "Could not encode PNG" } }
+    std.sys.Fs.write(path, png) catch { std.sys.IoError { .. } => fail bloodkit.Broken { why: "Could not write $path" } }
+}

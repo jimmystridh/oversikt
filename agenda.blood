@@ -1,0 +1,128 @@
+namespace oversikt
+
+struct Meeting {
+    title: str
+    start: i64
+    end: i64
+    uid: str = ""
+    link: str = ""
+}
+
+struct Agenda {
+    items: Vec<Meeting> = []
+    updated: i64 = 0
+    failed: u64 = 0
+    message: str = "Checking calendars..."
+    next_read: i64 = 0
+}
+
+fn meet_link(raw: str) -> str {
+    let prefix = "https://meet.google.com/"
+    if !raw.starts_with(prefix) { return "" }
+    let path = raw[prefix.len()..]
+    let end = path.find("?") ?? path.len()
+    if end != 12 { return "" }
+    for i in 0..end {
+        let c = path.byte(i)
+        if i == 3 || i == 8 {
+            if c != '-' { return "" }
+        } else if c < 'a' || c > 'z' { return "" }
+    }
+    "$prefix${path[0..end]}"
+}
+
+fn meeting(event: std.json.Cursor, now: i64) -> Option<Meeting> fails { std.json.Bad, std.Malformed } {
+    if event.str_or("status", "")? == "cancelled" || event.str_or("eventType", "default")? != "default" { return .None }
+    let .Some(from) = event.field("start")?.opt_str("dateTime")? else { return .None }
+    let .Some(to) = event.field("end")?.opt_str("dateTime")? else { return .None }
+    let start = unix_time(from)?
+    let end = unix_time(to)?
+    if end <= now || start >= end { return .None }
+    let guests = false
+    if event.opt_field("attendees")? is .Some(list) {
+        let people = list
+        while people.next_elem()? is .Some(person) {
+            if person.bool_or("self", false)? {
+                if person.str_or("responseStatus", "")? == "declined" { return .None }
+            } else { guests = true }
+        }
+    }
+    let link = meet_link(event.str_or("hangoutLink", "")?)
+    let video = !link.is_empty()
+    if link.is_empty() && event.opt_field("conferenceData")? is .Some(data) && data.opt_field("entryPoints")? is .Some(points) {
+        let entries = points
+        while entries.next_elem()? is .Some(entry) {
+            if entry.str_or("entryPointType", "")? != "video" { continue }
+            video = true
+            link = meet_link(entry.str_or("uri", "")?)
+            if !link.is_empty() { break }
+        }
+    }
+    if !video && !guests { return .None }
+    let uid = event.str_or("iCalUID", "")?
+    let title = event.str_or("summary", "Busy")?.replace("\n", " ").replace("\r", " ").trim()
+    .Some(Meeting { start, end, title: if title.is_empty() { "Busy" } else { title }, uid, link })
+}
+
+fn calendar(raw: str, now: i64) -> Vec<Meeting> fails { std.json.Bad, std.Malformed } {
+    let items = document(raw)?
+    let events: Vec<Meeting> = []
+    while items.next_elem()? is .Some(item) {
+        if meeting(item, now)? is .Some(m) { events.push(m) }
+    }
+    events
+}
+
+fn Agenda.include(mut a: Agenda, move m: Meeting) {
+    for i in 0..a.items.len() {
+        let other = a.items[i]
+        if other.start == m.start && ((!m.uid.is_empty() && other.uid == m.uid) ||
+                                     (!m.link.is_empty() && other.link == m.link)) {
+            if other.link.is_empty() { a.items[i].link = m.link }
+            return
+        }
+    }
+    let last = a.items.len()
+    a.items.push(m)
+    let i = last
+    while i > 0 && a.items[i].start < a.items[i - 1].start {
+        a.items.swap(i, i - 1)
+        i -= 1
+    }
+}
+
+fn Agenda.upcoming(a: Agenda, now: i64) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    for i in 0..a.items.len() {
+        if a.items[i].end > now { rows.push(i) }
+        if rows.len() == 2 { break }
+    }
+    rows
+}
+
+fn Events.read_agenda(mut e: Events, home: str, accounts: [str], mut agenda: Agenda, now: i64) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, bloodkit.Mac, bloodkit.Metal, Desktop, Shortcuts, objc.AutoreleasePool } {
+    let next = Agenda { updated: now, next_read: now + 180, message: "No meetings in the next 14 days" }
+    for account in accounts {
+        let cmd = std.sys.argv_command(["/opt/homebrew/bin/gog", "--enable-commands", "calendar.events", "--account", account.clone(),
+            "calendar", "events", "--from", "now", "--days", "14", "--max", "100", "--sort", "start", "--json",
+            "--results-only", "--no-input", "--fields",
+            "items(iCalUID,status,summary,start,end,attendees(self,responseStatus),eventType,hangoutLink,conferenceData(entryPoints(entryPointType,uri)))"])
+        let .Some(raw) = e.collect(home, cmd, 12) else { return false }
+        let result: Option<Vec<Meeting>> = try calendar(raw, now)
+        if result is .Some(items) {
+            for m in items { next.include(m.clone()) }
+        } else { next.failed += 1 }
+    }
+    if accounts.is_empty() {
+        next.updated = 0
+        next.message = "No calendars configured"
+    } else if next.failed == accounts.len() {
+        agenda.failed = next.failed
+        agenda.message = "Calendar unavailable"
+        agenda.next_read = now + 120
+        return true
+    } else if next.failed > 0 { next.message = "One calendar is unavailable" }
+    agenda = move next
+    true
+}

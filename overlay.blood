@@ -1,0 +1,266 @@
+namespace oversikt
+
+const OPTION_KEY: u64 = 524288
+
+struct Board {
+    codex: Pane
+    claude: Pane
+    backup: Pane
+    weather: Pane
+    meeting: Pane
+    panel: bloodkit.Obj
+    controls: Controls
+    positions: Positions
+    bounds: Bounds
+    join_url: str = ""
+    pressed_url: str = ""
+    reveal: Reveal = Reveal {}
+    raised: bool = false
+    drag: Option<Drag> = .None
+    grid: Option<bloodkit.Obj> = .None
+}
+
+fn Board.open(codex: Pane, surface: Surface, home: str) -> Board
+    needs { bloodkit.Mac, bloodkit.Metal, Desktop, Shortcuts, std.sys.Fs, std.sys.Stdio } fails { bloodkit.Broken } {
+    let claude = Pane.open(false)?
+    errdefer claude.close()
+    claude.configure(surface)
+    let backup = Pane.open(false)?
+    errdefer backup.close()
+    backup.configure(surface)
+    let weather = Pane.open(false)?
+    errdefer weather.close()
+    weather.configure(surface)
+    let meeting = Pane.open(false)?
+    errdefer meeting.close()
+    meeting.configure(surface)
+    let board = Board {
+        codex, claude, backup, weather, meeting, controls: Controls.open()?, panel: blur_panel(), positions: Positions.load(home)
+        bounds: Bounds { width: 0, height: 0 }
+    }
+    board.place()
+    board.show_cards()
+    board
+}
+
+fn Board.close(b: Board) needs { bloodkit.Mac, Shortcuts } {
+    b.controls.close()
+    if b.grid is .Some(grid) { bloodkit.Mac.release(grid) }
+    bloodkit.Mac.release(b.panel)
+    b.meeting.close()
+    b.weather.close()
+    b.backup.close()
+    b.claude.close()
+}
+
+fn Board.guides(mut b: Board, visible: bool) needs { Desktop, bloodkit.Mac, bloodkit.Metal } {
+    if visible == b.grid.is_some() { return }
+    if visible {
+        b.grid = .Some(grid_layer(b.panel))
+    } else if b.grid.take() is .Some(grid) {
+        Desktop.detach(grid)
+        bloodkit.Mac.release(grid)
+    }
+}
+
+fn Board.place(mut b: Board) needs { Desktop, bloodkit.Metal } {
+    let area = Desktop.visible(primary_screen())
+    b.bounds.width = area.size.width.to_i64()
+    b.bounds.height = area.size.height.to_i64()
+    let dy = if b.raised || b.reveal.last != 0 { b.reveal.drop() } else { 0 }
+    for w in b.positions.order {
+        let p = b.positions.origin(w, b.bounds)
+        p.y += dy
+        b.pane(w).place(area, p)
+    }
+}
+
+fn Board.pane(b: Board, w: Widget) -> Pane {
+    match w {
+        .Codex => b.codex
+        .Claude => b.claude
+        .TimeMachine => b.backup
+        .Weather => b.weather
+        .Meeting => b.meeting
+    }
+}
+
+fn Board.show_cards(b: Board) needs { Desktop } {
+    let order = b.positions.order
+    for i in 0..order.len() { Desktop.show(b.pane(order[order.len() - 1 - i]).window) }
+}
+
+const CODEX_CARD: u64 = 1
+const CLAUDE_CARD: u64 = 2
+const BACKUP_CARD: u64 = 4
+const WEATHER_CARD: u64 = 8
+const MEETING_CARD: u64 = 16
+const ALL_CARDS: u64 = 31
+
+const OCCLUSION_VISIBLE: u64 = 2
+
+fn Widget.bit(w: Widget) -> u64 {
+    match w {
+        .Codex => CODEX_CARD
+        .Claude => CLAUDE_CARD
+        .TimeMachine => BACKUP_CARD
+        .Weather => WEATHER_CARD
+        .Meeting => MEETING_CARD
+    }
+}
+
+fn Board.visible_cards(b: Board) -> u64 needs { Shortcuts } {
+    if b.raised || b.reveal.last != 0 { return ALL_CARDS }
+    let visible: u64 = 0
+    for w in b.positions.order {
+        if Shortcuts.occlusion(b.pane(w).window) & OCCLUSION_VISIBLE != 0 { visible = visible | w.bit() }
+    }
+    visible
+}
+
+fn Board.paint(mut b: Board, surface: Surface, data: Dashboard, now: i64, cards: u64 = ALL_CARDS) -> bool
+    needs { std.sys.Clock, bloodkit.Mac, bloodkit.Metal, Attachment, Desktop } fails { bloodkit.Broken } {
+    let out: Vec<bloodkit.Quad> = Vec.with_capacity(bloodkit.QUADS)
+    let drawn = true
+    let resized = false
+    for w in widgets() {
+        if cards & w.bit() == 0 { continue }
+        out.clear()
+        match w {
+            .Codex => card(mut out, surface.atlas, 24.0, .Codex, data.codex, now, data.demo)
+            .Claude => card(mut out, surface.atlas, 24.0, .Claude, data.claude, now, data.demo)
+            .TimeMachine => backup_card(mut out, surface.atlas, 24.0, data.backup, data.demo)
+            .Weather => weather_card(mut out, surface.atlas, 24.0, data.weather, now, data.demo)
+            .Meeting => { b.join_url = meeting_card(mut out, surface.atlas, 24.0, 24.0, data.agenda, now, data.demo) }
+        }
+        let h = out[0].h.to_i64()
+        if h != b.bounds.height_of(w) { resized = true }
+        match w {
+            .Codex => { b.bounds.codex_height = h }
+            .Claude => { b.bounds.claude_height = h }
+            .TimeMachine => { b.bounds.backup_height = h }
+            .Weather => { b.bounds.weather_height = h }
+            .Meeting => { b.bounds.meeting_height = h }
+        }
+        let pane = b.pane(w)
+        pane.fit_card(surface, out[0].h)
+        if !pane.paint(surface, out, out[0].h + 48.0)? { drawn = false }
+    }
+    if resized { b.place() }
+    drawn
+}
+
+fn Board.persist(b: Board, home: str) needs { std.sys.Fs, std.sys.Stdio } {
+    b.positions.save(home) catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("Översikt could not save the widget positions.")
+    }
+}
+
+fn Board.present(mut b: Board, raised: bool, home: str)
+    needs { Desktop, Shortcuts, bloodkit.Metal, bloodkit.Mac, std.sys.Fs, std.sys.Stdio } {
+    if b.raised == raised { return }
+    b.raised = raised
+    b.reveal.last = std.perf.now_ns()
+    Desktop.click_through(b.panel, !raised)
+    if b.drag is .Some(_) {
+        b.guides(false)
+        b.persist(home)
+        b.drag = .None
+    }
+    if raised {
+        b.reveal.reduced = Desktop.reduce_motion(Desktop.workspace(Desktop.workspace_class()))
+        Desktop.resize(b.panel, bloodkit.Mac.frame(primary_screen()), true)
+        b.frame_overlay()
+        Desktop.show(b.panel)
+        b.levels(true)
+        if b.controls.handler.is_some() { b.controls.escape = bind_key(0x35, 0, DISMISS) }
+    } else {
+        unbind(b.controls.escape)
+        b.controls.escape = .None
+    }
+    let title = toggle_title(raised, b.controls.key.is_some())
+    if (try bloodkit.text(title)) is .Ok(s) { bloodkit.Mac.set_title(b.controls.toggle, s) }
+}
+
+fn Board.command(mut b: Board, command: i64, home: str)
+    needs { Desktop, Shortcuts, bloodkit.Metal, bloodkit.Mac, std.sys.Fs, std.sys.Stdio } {
+    if command == RESET {
+        b.settle()
+        b.guides(false)
+        b.drag = .None
+        b.positions = Positions {}
+        b.place()
+        b.show_cards()
+        b.persist(home)
+    } else if command == TOGGLE {
+        let raised = !b.raised
+        b.present(raised, home)
+    } else if command == DISMISS {
+        b.present(false, home)
+    }
+}
+
+fn Board.pointer(mut b: Board, kind: u64, cursor: Point, snap: bool, home: str)
+    needs { Desktop, Shortcuts, bloodkit.Metal, bloodkit.Mac, std.sys.Fs, std.sys.Stdio } {
+    if kind == 1 {
+        b.settle()
+        b.guides(false)
+        b.drag = b.positions.grab(cursor, b.bounds)
+        if b.drag is .Some(grab) {
+            b.pressed_url = if grab.source == .Meeting && join_hit(grab.offset) { b.join_url.clone() } else { "" }
+            b.positions.raise(grab.source)
+            b.show_cards()
+        } else {
+            b.present(false, home)
+        }
+        return
+    }
+    let .Some(grab) = b.drag else { return }
+    let within_button = !b.pressed_url.is_empty() &&
+                        std.i64.abs(cursor.x - grab.pressed.x) <= 3 && std.i64.abs(cursor.y - grab.pressed.y) <= 3
+    if grab.moved || (cursor != grab.pressed && !within_button) {
+        let before = b.positions.origin(grab.source, b.bounds)
+        b.positions.follow(grab, cursor, b.bounds, snap)
+        if b.positions.origin(grab.source, b.bounds) != before { b.place() }
+        b.guides(snap && kind == 6)
+        grab.moved = true
+        b.drag = .Some(grab)
+    }
+    if kind == 2 {
+        b.drag = .None
+        b.persist(home)
+        if !grab.moved && !b.pressed_url.is_empty() && b.pressed_url == b.join_url && visit_meet(b.pressed_url) {
+            b.present(false, home)
+        }
+        b.pressed_url = ""
+    }
+}
+
+fn visit_meet(raw: str) -> bool needs { Desktop, bloodkit.Mac } {
+    let link = meet_link(raw)
+    if link.is_empty() { return false }
+    let .Ok(value) = try bloodkit.text(link) else { return false }
+    let .Some(url) = Desktop.url(Desktop.url_class(), value) else { return false }
+    Desktop.visit(Desktop.workspace(Desktop.workspace_class()), url)
+}
+
+fn Board.handle(mut b: Board, event: bloodkit.Obj, home: str) -> bool
+    needs { Desktop, Shortcuts, bloodkit.Metal, bloodkit.Mac, std.sys.Fs, std.sys.Stdio } {
+    let kind = bloodkit.Mac.event_type(event)
+    if kind == 15 && Shortcuts.subtype(event) == WIDGET_EVENT {
+        b.command(Shortcuts.command(event), home)
+        return true
+    }
+    if !b.raised { return false }
+    if kind == 10 && bloodkit.Mac.key(event) == 53 {
+        b.present(false, home)
+        return true
+    }
+    if kind != 1 && kind != 2 && kind != 6 { return false }
+    if bloodkit.Mac.number(event) != bloodkit.Mac.number(b.panel) { return false }
+    let screen = Desktop.screen_point(b.panel, Desktop.location(event))
+    let area = Desktop.visible(primary_screen())
+    let cursor = Point { x: rounded(screen.x - area.origin.x), y: rounded(area.origin.y + area.size.height - screen.y) }
+    b.pointer(kind, cursor, bloodkit.Mac.modifiers(event) & OPTION_KEY == 0, home)
+    true
+}

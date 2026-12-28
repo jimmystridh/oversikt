@@ -1,0 +1,117 @@
+namespace oversikt
+
+const SCREEN: Bounds = Bounds { width: 1440, height: 900, codex_height: 128, claude_height: 227 }
+
+test "drag snaps the card origin and keeps the original grab offset" {
+    let p = Positions {}
+    let .Some(grab) = p.grab(Point { x: 400, y: 50 }, SCREEN) else { fail std.Malformed { at: 0 } }
+    assert grab.source == .Claude
+    p.follow(grab, Point { x: 640, y: 526 }, SCREEN)
+    assert p.claude == Point { x: 600, y: 504 }
+    p.follow(grab, Point { x: 651, y: 518 }, SCREEN)
+    assert p.claude == Point { x: 600, y: 504 }
+    p.follow(grab, Point { x: 652, y: 517 }, SCREEN)
+    assert p.claude == Point { x: 624, y: 480 }
+    p.follow(grab, Point { x: 652, y: 517 }, SCREEN, false)
+    assert p.claude == Point { x: 612, y: 491 }
+    assert p.codex == Point { x: 24, y: 24 }
+    assert p.grab(Point { x: 400, y: 50 }, SCREEN) is .None
+}
+
+test "off-grid positions stay put until dragged and can align with a one-cell gutter" {
+    let p = Positions { codex: Point { x: 24, y: 0 }, claude: Point { x: 351, y: 11 } }
+    assert p.origin(.Claude, SCREEN) == p.claude
+    let .Some(grab) = p.grab(Point { x: 375, y: 35 }, SCREEN) else { fail std.Malformed { at: 0 } }
+    p.follow(grab, Point { x: 378, y: 33 }, SCREEN)
+    assert p.claude.x == p.codex.x + CARD_WIDTH.to_i64() + GRID
+    assert p.claude.y == p.codex.y
+}
+
+test "the last partial cell snaps to the closest grid line or usable edge" {
+    assert place_axis(769, 772, true) == 768
+    assert place_axis(770, 772, true) == 772
+    assert place_axis(950, 772, false) == 772
+    assert place_axis(-1, 772, true) == 0
+    assert place_axis(25, -10, true) == 0
+}
+
+test "hit testing excludes shadows and uses the visible height and frontmost card" {
+    let p = Positions {}
+    assert p.grab(Point { x: 30, y: 152 }, SCREEN) is .None
+    assert p.grab(Point { x: 337, y: 100 }, SCREEN) is .None
+    assert p.grab(Point { x: 361, y: 153 }, SCREEN) is .Some(_)
+    p.claude = p.codex
+    assert p.grab(Point { x: 30, y: 30 }, SCREEN) is .Some(a) && a.source == .Claude
+    p.raise(.Codex)
+    assert p.grab(Point { x: 30, y: 30 }, SCREEN) is .Some(b) && b.source == .Codex
+}
+
+test "resizing the display or a card keeps it on screen without changing saved coordinates" {
+    let p = Positions {}
+    let .Some(drag) = p.grab(Point { x: 49, y: 29 }, SCREEN) else { fail std.Malformed { at: 0 } }
+    p.follow(drag, Point { x: 1600, y: 950 }, SCREEN)
+    assert p.codex == Point { x: 1128, y: 772 }
+    let small = Bounds { width: 800, height: 600, codex_height: 220 }
+    assert p.origin(.Codex, small) == Point { x: 488, y: 380 }
+    assert p.origin(.Codex, SCREEN) == p.codex
+    p.follow(drag, Point { x: 10, y: 1 }, SCREEN)
+    assert p.codex == Point { x: 0, y: 0 }
+}
+
+test "layout persists across launches, resets, and recovers from malformed preferences" {
+    provide { std.sys.MemFs } {
+        let home = "/home"
+        assert Positions.load(home) == Positions {}
+        let p = Positions { codex: Point { x: 800, y: 375 } }
+        p.raise(.TimeMachine)
+        p.save(home)?
+        assert Positions.load(home) == p
+        std.sys.write_text(positions_path(home), r#"{"codex":{"x":24,"y":0},"claude":{"x":360,"y":24},"codex_front":true}"#)?
+        let upgraded = Positions.load(home)
+        assert upgraded.codex.y == 0 && upgraded.claude.x == 360
+        assert upgraded.order[0] == .Codex && upgraded.order[2] == .TimeMachine
+        assert upgraded.time_machine == Point { x: 24, y: 264 }
+        std.sys.write_text(positions_path(home), "{")?
+        assert Positions.load(home) == Positions {}
+        Positions {}.save(home)?
+        assert Positions.load(home) == Positions {}
+    }
+}
+
+test "the third widget participates in overlap order, hit testing, drag and clamping" {
+    let b = Bounds { backup_height: 184, ..SCREEN }
+    let p = Positions {}
+    let .Some(grab) = p.grab(Point { x: 42, y: p.time_machine.y + 19 }, b) else { fail std.Malformed { at: 0 } }
+    assert grab.source == .TimeMachine
+    p.follow(grab, Point { x: 380, y: 45 }, b)
+    assert p.time_machine == p.claude
+    p.raise(.TimeMachine)
+    assert p.grab(Point { x: 375, y: 40 }, b) is .Some(a) && a.source == .TimeMachine
+    p.raise(.Codex)
+    assert p.grab(Point { x: 375, y: 40 }, b) is .Some(c) && c.source == .TimeMachine
+    p.raise(.Claude)
+    assert p.order[2] == .TimeMachine
+    p.follow(grab, Point { x: 1600, y: 999 }, b)
+    assert p.time_machine == Point { x: 1128, y: 716 }
+}
+
+test "five cards preserve legacy stacking, round-trip and recover an invalid order" {
+    provide { std.sys.MemFs } {
+        let home = "/home"
+        Positions {}.save(home)?
+        let old = ThreeWidgets { codex: Point { x: 5, y: 0 }, claude: Point { x: 9, y: 10 },
+                                 time_machine: Point { x: 25, y: 415 }, front: .TimeMachine, middle: .Codex }
+        std.sys.write_text(positions_path(home), std.json.encode(old))?
+        let p = Positions.load(home)
+        assert p.order[0] == .TimeMachine && p.order[1] == .Codex && p.time_machine.y == 415
+        p.raise(.Meeting)
+        p.raise(.Weather)
+        assert p.order[0] == .Weather && p.order[1] == .Meeting && p.order[2] == .TimeMachine
+        p.save(home)?
+        assert Positions.load(home) == p
+        p.order[1] = .Weather
+        p.save(home)?
+        let fixed = Positions.load(home)
+        assert fixed.order == widgets() && fixed.codex.x == 5
+    }
+}

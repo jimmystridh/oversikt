@@ -1,0 +1,46 @@
+namespace oversikt
+
+const DISKS: str = r#"{"Destinations":[{"ID":"nas","Name":"Vault","Kind":"Network"},{"ID":"ssd","Name":"Vault","Kind":"Local","MountPoint":"/Volumes/Backup"}]}"#
+
+test "Time Machine handles a running backup, units and optional disk details by id" {
+    let json = r#"{"Running":true,"BackupPhase":"Copying","DestinationID":"ssd","Progress":{"Percent":0.625,"bytes":2400000000,"TimeRemaining":182.3}}"#
+    let b = backup_status(json, DISKS, 5000)?
+    assert b.running && b.mounted() && b.state() == "BACKING UP"
+    assert b.phase == "Copying files" && b.percent == .Some(62.5) && b.remaining == 182
+    assert storage_size(b.copied) == "2.4 GB" && storage_size(1200000000000) == "1.2 TB"
+    assert b.disks[0].active && !b.disks[1].active
+    b.details(r#"{"destinations":[{"id":"ssd","connected":true,"available_bytes":123,"encrypted":true,"last_backup":"2026-12-27, 21:00"}]}"#)?
+    assert b.disks[0].last == "2026-12-27, 21:00" && b.disks[1].last == ""
+    assert b.disks[0].free == .Some(123) && b.disks[0].encrypted == .Some(true)
+    b.refresh(r#"{"Running":false}"#, DISKS, 5060)
+    assert b.disks[1].last == "2026-12-27, 21:00" && b.disks[0].last == ""
+}
+
+test "indeterminate, fractional, percentage and byte-based backup progress" {
+    let b = backup_status(r#"{"Running":true,"Percent":-1}"#, "[]", 1)?
+    assert b.percent.is_none() && b.phase == "Backing up"
+    assert backup_status(r#"{"Running":true,"Percent":73}"#, DISKS, 42)?.percent == .Some(73.0)
+    assert backup_status(r#"{"Running":true,"Progress":{"bytes":1,"totalBytes":200}}"#, DISKS, 42)?.percent == .Some(0.5)
+    assert backup_status(r#"{"Running":true,"Progress":{"bytes":21,"totalBytes":20}}"#, DISKS, 42)?.percent == .Some(100.0)
+}
+
+test "Time Machine distinguishes idle, disconnected, unconfigured and failed reads" {
+    let b = Backup {}
+    b.refresh("", "", 10)
+    assert b.updated == 0 && !b.problem.is_empty()
+    let idle = r#"{"Running":false,"Percent":-1}"#
+    b.refresh(idle, DISKS, 20)
+    assert b.state() == "IDLE" && b.disks.len() == 2 && b.percent.is_none()
+    b.refresh(idle, "{", 21)
+    assert b.state() == "CACHED" && b.updated == 20 && b.disks.len() == 2
+    b.refresh(idle, r#"{"Destinations":[{"ID":"1","Name":"Vault","Kind":"Network"}]}"#, 30)
+    assert b.state() == "WAITING" && !b.mounted() && b.problem.is_empty()
+    b.refresh(idle, r#"{"Destinations":[]}"#, 40)
+    assert b.state() == "NO DISK" && b.updated == 40
+}
+
+test "a slow disk query cannot hide live backup progress" {
+    let b = Backup {}
+    b.refresh(r#"{"Running":true,"Progress":{"_raw_Percent":0.2}}"#, "", 42)
+    assert b.running && b.percent == .Some(20.0) && b.updated == 42
+}

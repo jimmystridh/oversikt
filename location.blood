@@ -1,0 +1,57 @@
+namespace oversikt
+
+// Core Location requires both delegate callbacks. The AppKit loop reads
+// manager.location so no callback needs to retain or mutate dashboard data.
+@export("oversikt_location")
+pub fn location_result(_target: bloodkit.Obj, _sel: objc.ObjcSel, _manager: bloodkit.Obj, _result: bloodkit.Obj) {}
+
+@derive(Copy)
+struct Locator {
+    manager: bloodkit.Obj
+    delegate: bloodkit.Obj
+    prompt: bool
+    next: i64 = 0
+}
+
+fn Locator.open(prompt: bool) -> Option<Locator> needs { Desktop, Shortcuts, bloodkit.Mac } {
+    let .Some(cls) = Shortcuts.subclass(Shortcuts.object(), c"OversiktLocationDelegate", 0) else { return .None }
+    let update = bloodkit.Mac.selector(c"locationManager:didUpdateLocations:")
+    let error = bloodkit.Mac.selector(c"locationManager:didFailWithError:")
+    if !Desktop.add_callback(cls, update, Desktop.location_callback(), c"v@:@@") ||
+       !Desktop.add_callback(cls, error, Desktop.location_callback(), c"v@:@@") { return .None }
+    Shortcuts.register_class(cls)
+    let delegate = bloodkit.Mac.make(cls)
+    let manager = bloodkit.Mac.make(Desktop.location_manager())
+    Desktop.delegate(manager, .Some(delegate))
+    Desktop.accuracy(manager, 1000.0)
+    .Some(Locator { manager, delegate, prompt })
+}
+
+fn Locator.close(l: Locator) needs { Desktop, bloodkit.Mac } {
+    Desktop.stop_location(l.manager)
+    Desktop.delegate(l.manager, .None)
+    bloodkit.Mac.release(l.manager)
+    bloodkit.Mac.release(l.delegate)
+}
+
+fn Locator.current(mut l: Locator, now: i64) -> Option<Coordinates> needs { Desktop } {
+    let status = Desktop.authorization(l.manager)
+    if status != 3 {
+        if status == 0 && l.prompt {
+            Desktop.request_location(l.manager)
+            l.prompt = false
+            l.next = now + 30
+        }
+        return .None
+    }
+    if now >= l.next {
+        Desktop.request_location(l.manager)
+        l.next = now + 900
+    }
+    let .Some(fix) = Desktop.fix(l.manager) else { return .None }
+    let accuracy = Desktop.uncertainty(fix)
+    let age = now - Desktop.unix(Desktop.timestamp(fix)).to_i64()
+    let pos = Desktop.coordinate(fix)
+    if age < -60 || age > 3600 || accuracy < 0.0 || accuracy > 25000.0 || !pos.valid() { return .None }
+    .Some(pos)
+}

@@ -1,0 +1,168 @@
+namespace oversikt
+
+const TOGGLE: i64 = 1
+const DISMISS: i64 = 2
+const RESET: i64 = 3
+const WIDGET_EVENT: i16 = 0x4F56
+const SIGNATURE: u32 = 0x4F56534B // OVSK
+
+@derive(Copy)
+@repr(C)
+struct HotKeyID {
+    signature: u32 = SIGNATURE
+    id: u32
+}
+
+@derive(Copy)
+@repr(C)
+struct EventType {
+    group: u32 = 0x6B657962 // keyb
+    kind: u32 = 5 // kEventHotKeyPressed
+}
+
+extern service Shortcuts {
+    fn target() -> bloodkit.Obj = "GetApplicationEventTarget"
+    fn register(key: u32, modifiers: u32, move id: HotKeyID, target: bloodkit.Obj, flags: u32,
+                mut out: Option<bloodkit.Obj>) -> i32 = "RegisterEventHotKey"
+    fn unregister(key: bloodkit.Obj) -> i32 = "UnregisterEventHotKey"
+    @c_symbol("oversikt_hotkey")
+    fn callback() -> std.ffi.CFn<fn(bloodkit.Obj, bloodkit.Obj, Option<bloodkit.Obj>) -> i32>
+    fn install(target: bloodkit.Obj, callback: std.ffi.CFn<fn(bloodkit.Obj, bloodkit.Obj, Option<bloodkit.Obj>) -> i32>,
+               count: u64, event_type: EventType, context: Option<bloodkit.Obj>, mut handle: Option<bloodkit.Obj>) -> i32 = "InstallEventHandler"
+    fn remove(handler: bloodkit.Obj) -> i32 = "RemoveEventHandler"
+    fn parameter(event: bloodkit.Obj, name: u32, kind: u32, actual: Option<bloodkit.Obj>, bytes: u64,
+                 size: Option<bloodkit.Obj>, mut result: HotKeyID) -> i32 = "GetEventParameter"
+
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn event(cls: objc.ObjcClass, kind: u64, move point: objc.CgPoint, flags: u64, time: f64, number: i64,
+             context: Option<bloodkit.Obj>, subtype: i16, command: i64, data: i64) -> Option<bloodkit.Obj>
+    @objc("postEvent:atStart:") fn post(app: bloodkit.Obj, event: bloodkit.Obj, first: bool)
+    @objc("subtype") fn subtype(event: bloodkit.Obj) -> i16
+    @objc("data1") fn command(event: bloodkit.Obj) -> i64
+
+    @objc_class("NSNotificationCenter") fn center_class() -> objc.ObjcClass
+    @objc("defaultCenter") fn center(cls: objc.ObjcClass) -> bloodkit.Obj
+    @objc("addObserver:selector:name:object:") fn observe(center: bloodkit.Obj, target: bloodkit.Obj, selector: objc.ObjcSel, name: bloodkit.Obj, window: Option<bloodkit.Obj>)
+    @objc("removeObserver:") fn stop(center: bloodkit.Obj, target: bloodkit.Obj)
+    @objc("occlusionState") fn occlusion(window: bloodkit.Obj) -> u64
+    @c_symbol("oversikt_visibility")
+    fn visibility() -> std.ffi.CFn<fn(bloodkit.Obj, objc.ObjcSel, bloodkit.Obj) -> ()>
+    @objc_class("NSObject") fn object() -> objc.ObjcClass
+    fn subclass(base: objc.ObjcClass, name: std.ffi.CStr, bytes: u64) -> Option<objc.ObjcClass> = "objc_allocateClassPair"
+    fn register_class(cls: objc.ObjcClass) = "objc_registerClassPair"
+    @c_symbol("oversikt_menu")
+    fn action() -> std.ffi.CFn<fn(bloodkit.Obj, objc.ObjcSel, bloodkit.Obj) -> ()>
+    fn method(cls: objc.ObjcClass, sel: objc.ObjcSel, imp: std.ffi.CFn<fn(bloodkit.Obj, objc.ObjcSel, bloodkit.Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @objc("setTarget:") fn set_target(item: bloodkit.Obj, target: bloodkit.Obj)
+    @objc("setTag:") fn set_tag(item: bloodkit.Obj, tag: i64)
+    @objc("tag") fn tag(item: bloodkit.Obj) -> i64
+    @objc("separatorItem") fn separator(cls: objc.ObjcClass) -> bloodkit.Obj
+}
+
+// Queue both kinds of callback on AppKit's event loop. The loop owns all
+// mutable widget state, including during a nested menu tracking loop.
+fn post_command(command: i64) needs { Shortcuts, bloodkit.Mac } {
+    let event = Shortcuts.event(bloodkit.Mac.event_class(), 15, objc.CgPoint.new(0.0, 0.0), 0, 0.0, 0, .None, WIDGET_EVENT, command, 0)
+    if event is .Some(e) { Shortcuts.post(bloodkit.Mac.shared(bloodkit.Mac.app_class()), e, false) }
+}
+
+@export("oversikt_hotkey")
+pub fn hotkey(_call: bloodkit.Obj, event: bloodkit.Obj, _context: Option<bloodkit.Obj>) -> i32 {
+    provide { Shortcuts, bloodkit.Mac } {
+        let id = HotKeyID { id: 0 }
+        // kEventParamDirectObject ('----'), typeEventHotKeyID ('hkid')
+        let status = Shortcuts.parameter(event, 0x2D2D2D2D, 0x686B6964, .None, std.mem.size_of<HotKeyID>(), .None, mut id)
+        if status != 0 || id.signature != SIGNATURE { return -9874 }
+        post_command(id.id.to_i64())
+        0
+    }
+}
+
+@export("oversikt_visibility")
+pub fn visibility_changed(_target: bloodkit.Obj, _selector: objc.ObjcSel, _notification: bloodkit.Obj) {
+    provide { Shortcuts, bloodkit.Mac } { post_command(0) }
+}
+
+@export("oversikt_menu")
+pub fn menu_command(_object: bloodkit.Obj, _selector: objc.ObjcSel, sender: bloodkit.Obj) {
+    provide { Shortcuts, bloodkit.Mac } { post_command(Shortcuts.tag(sender)) }
+}
+
+fn bind_key(key: u32, modifiers: u32, command: i64) -> Option<bloodkit.Obj> needs { Shortcuts } {
+    let out: Option<bloodkit.Obj> = .None
+    let status = Shortcuts.register(key, modifiers, HotKeyID { id: command.to_u32() }, Shortcuts.target(), 1, mut out)
+    if status == 0 { out } else { .None }
+}
+
+fn unbind(key: Option<bloodkit.Obj>) needs { Shortcuts } {
+    if key is .Some(k) { let _ = Shortcuts.unregister(k) }
+}
+
+fn menu_action(menu: bloodkit.Obj, target: bloodkit.Obj, title: str, action: i64) -> bloodkit.Obj
+    needs { bloodkit.Mac, Shortcuts } fails { bloodkit.Broken } {
+    let item = bloodkit.Mac.init_item(bloodkit.Mac.alloc(bloodkit.Mac.item_class()), bloodkit.text(title)?,
+                                      bloodkit.Mac.selector(c"oversiktAction:"), bloodkit.text("")?)
+    Shortcuts.set_tag(item, action)
+    Shortcuts.set_target(item, target)
+    bloodkit.Mac.add_item(menu, item)
+    bloodkit.Mac.release(item)
+    item
+}
+
+struct Controls {
+    item: bloodkit.Obj
+    target: bloodkit.Obj
+    toggle: bloodkit.Obj
+    handler: Option<bloodkit.Obj>
+    key: Option<bloodkit.Obj>
+    escape: Option<bloodkit.Obj> = .None
+}
+
+priv fn toggle_title(raised: bool, bound: bool) -> str {
+    let action = if raised { "Hide Widgets" } else { "Show & Arrange Widgets" }
+    if bound { "$action     ⌃⌥⌘O" } else { "$action     (shortcut unavailable)" }
+}
+
+fn Controls.open() -> Controls needs { bloodkit.Mac, Desktop, Shortcuts, std.sys.Stdio } fails { bloodkit.Broken } {
+    let .Some(cls) = Shortcuts.subclass(Shortcuts.object(), c"OversiktMenuTarget", 0) else {
+        fail bloodkit.Broken { why: "Could not create menu target" }
+    }
+    if !Shortcuts.method(cls, bloodkit.Mac.selector(c"oversiktAction:"), Shortcuts.action(), c"v@:@") {
+        fail bloodkit.Broken { why: "Could not add menu actions" }
+    }
+    let wake = bloodkit.Mac.selector(c"visibilityChanged:")
+    if !Shortcuts.method(cls, wake, Shortcuts.visibility(), c"v@:@") {
+        fail bloodkit.Broken { why: "Could not observe widget visibility" }
+    }
+    Shortcuts.register_class(cls)
+    let target = bloodkit.Mac.make(cls)
+    let handler: Option<bloodkit.Obj> = .None
+    let status = Shortcuts.install(Shortcuts.target(), Shortcuts.callback(), 1, EventType {}, .None, mut handler)
+    let key: Option<bloodkit.Obj> = if status == 0 { bind_key(0x1F, 0x1900, TOGGLE) } else { .None }
+    if key is .None { std.sys.Stdio.eprintln("Global shortcut unavailable. Use the Ö menu.") }
+    let item = Desktop.item(Desktop.bar(Desktop.bar_class()), -1.0)
+    let button = Desktop.button(item)
+    bloodkit.Mac.set_title(button, bloodkit.text("Ö")?)
+    Desktop.tooltip(button, bloodkit.text("Översikt")?)
+    let menu = bloodkit.Mac.make(bloodkit.Mac.menu_class())
+    defer bloodkit.Mac.release(menu)
+    let toggle = menu_action(menu, target, toggle_title(false, key.is_some()), TOGGLE)?
+    let _ = menu_action(menu, target, "Reset Widget Positions", RESET)?
+    bloodkit.Mac.add_item(menu, Shortcuts.separator(bloodkit.Mac.item_class()))
+    let quit = bloodkit.Mac.init_item(bloodkit.Mac.alloc(bloodkit.Mac.item_class()), bloodkit.text("Quit Översikt")?,
+                                      bloodkit.Mac.selector(c"terminate:"), bloodkit.text("q")?)
+    bloodkit.Mac.add_item(menu, quit)
+    bloodkit.Mac.release(quit)
+    Desktop.menu(item, menu)
+    Shortcuts.observe(Shortcuts.center(Shortcuts.center_class()), target, wake, bloodkit.text("NSWindowDidChangeOcclusionStateNotification")?, .None)
+    Controls { item: bloodkit.Mac.retain(item), target, toggle, handler, key }
+}
+
+fn Controls.close(c: Controls) needs { bloodkit.Mac, Shortcuts } {
+    Shortcuts.stop(Shortcuts.center(Shortcuts.center_class()), c.target)
+    unbind(c.escape)
+    unbind(c.key)
+    if c.handler is .Some(h) { let _ = Shortcuts.remove(h) }
+    bloodkit.Mac.release(c.item)
+    bloodkit.Mac.release(c.target)
+}

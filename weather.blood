@@ -1,0 +1,176 @@
+namespace oversikt
+
+const FORECAST_URL: str = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+const USER_AGENT: str = "Oversikt/0.1 (+https://github.com/jimmystridh)"
+const META: str = "\n--oversikt-http--\n"
+
+@derive(std.Json)
+struct ForecastPoint {
+    time: i64
+    temp: f64
+    wind: f64 = 0.0
+    rain: Option<f64> = .None
+    symbol: str = ""
+}
+
+@derive(std.Json)
+struct Forecast {
+    points: Vec<ForecastPoint> = []
+    query: str = ""
+    modified: str = ""
+    checked: i64 = 0
+    expires: i64 = 0
+}
+
+struct Weather {
+    forecast: Forecast = Forecast {}
+    place: str = ""
+    current: bool = false
+    failed: bool = false
+    retry: i64 = 0
+}
+
+struct Day {
+    day: str
+    high: i64
+    low: i64
+    noon: i64
+    symbol: str
+}
+
+fn forecast_points(raw: str) -> Vec<ForecastPoint> fails { std.Malformed, std.json.Bad } {
+    let series = document(raw)?.field("properties")?.field("timeseries")?
+    let points: Vec<ForecastPoint> = []
+    while series.next_elem()? is .Some(entry) {
+        let data = entry.field("data")?
+        let details = data.field("instant")?.field("details")?
+        let .Some(temp) = details.opt_f64("air_temperature")? else { continue }
+        let point = ForecastPoint {
+            time: unix_time(entry.field("time")?.as_str()?)?
+            temp, wind: details.opt_f64("wind_speed")? ?? 0.0
+        }
+        for period in ["next_1_hours", "next_6_hours", "next_12_hours"] {
+            let .Some(interval) = data.opt_field(period)? else { continue }
+            if period == "next_1_hours" && interval.opt_field("details")? is .Some(info) {
+                point.rain = info.opt_f64("precipitation_amount")?
+            }
+            if interval.opt_field("summary")? is .Some(summary) {
+                point.symbol = summary.str_or("symbol_code", "")?
+                break
+            }
+        }
+        points.push(point)
+    }
+    if points.is_empty() { fail std.Malformed { at: 0 } }
+    points
+}
+
+fn Forecast.at(f: Forecast, now: i64) -> Option<u64> {
+    let index: Option<u64> = .None
+    for i in 0..f.points.len() {
+        let t = f.points[i].time
+        if t > now + 300 { break }
+        if now - t < 7200 { index = .Some(i) }
+    }
+    index
+}
+
+fn Forecast.days(f: Forecast, now: i64) -> Vec<Day> needs { std.sys.Clock } {
+    let days: Vec<Day> = []
+    let today = local_time(now).date
+    let previous = today
+    for point in f.points {
+        let dt = local_time(point.time)
+        if dt.date <= today { continue }
+        let hour = std.num.parse_i64(std.time.format_civil(dt, "%H")) ?? 12
+        let distance = if hour < 12 { 12 - hour } else { hour - 12 }
+        let t = rounded(point.temp)
+        if previous != dt.date {
+            if days.len() == 5 { break }
+            days.push(Day { day: std.time.format_civil(dt, "%a"), high: t, low: t, noon: 24, symbol: "" })
+            previous = dt.date
+        }
+        let i = days.len() - 1
+        days[i].high = std.num.max(days[i].high, t)
+        days[i].low = std.num.min(days[i].low, t)
+        if distance < days[i].noon && !point.symbol.is_empty() {
+            days[i].symbol = point.symbol.clone()
+            days[i].noon = distance
+        }
+    }
+    days
+}
+
+fn forecast_path(home: str) -> str {
+    std.path.join(home, "Library/Caches/local.oversikt.desktop/forecast.json")
+}
+
+fn Forecast.load(home: str) -> Forecast needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(forecast_path(home)) ?? ""
+    std.json.decode<Forecast>(raw) ?? Forecast {}
+}
+
+fn Forecast.save(f: Forecast, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = forecast_path(home)
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? home)?
+    std.sys.write_text(path, std.json.encode(f))?
+}
+
+fn http_date(value: str) -> i64 {
+    let fields = value.split(" ")
+    if fields.len() != 6 || fields[5] != "GMT" { return 0 }
+    let month = match fields[2] {
+        "Jan" => "01", "Feb" => "02", "Mar" => "03", "Apr" => "04", "May" => "05", "Jun" => "06"
+        "Jul" => "07", "Aug" => "08", "Sep" => "09", "Oct" => "10", "Nov" => "11", "Dec" => "12"
+        _ => return 0
+    }
+    unix_time("${fields[3]}-$month-${fields[1]}T${fields[4]}Z") ?? 0
+}
+
+fn weather_command(query: str, modified: str) -> std.sys.Command {
+    let headers = "${META}%{response_code}\n%header{last-modified}\n%header{expires}\nend"
+    let args: Vec<str> = ["/usr/bin/curl", "-q", "--fail", "--silent", "--compressed", "--max-time", "10",
+                "--user-agent", USER_AGENT, "--write-out", headers]
+    if http_date(modified) > 0 && !modified.contains("\r") && !modified.contains("\n") {
+        args.push("-H")
+        args.push("If-Modified-Since: $modified")
+    }
+    args.push("$FORECAST_URL?$query")
+    std.sys.argv_command(args)
+}
+
+fn Forecast.accept(mut f: Forecast, response: str, query: str, now: i64, interval: i64) -> bool {
+    let .Ok(pair) = try std.text.split_once(response, META) else { return false }
+    let meta = pair.after.split("\n")
+    if meta.len() < 4 { return false }
+    if meta[0] == "200" || meta[0] == "203" {
+        let parsed: Option<Vec<ForecastPoint>> = try forecast_points(pair.before)
+        let .Some(points) = parsed else { return false }
+        f.points = move points
+        f.query = query.clone()
+        f.modified = meta[1].clone()
+    } else if meta[0] != "304" || f.query != query || f.points.is_empty() { return false }
+    f.checked = now
+    f.expires = std.num.max(now + interval, http_date(meta[2]))
+    true
+}
+
+fn Events.read_weather(mut e: Events, home: str, mut weather: Weather, coords: Coordinates, now: i64) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, bloodkit.Mac, bloodkit.Metal, Desktop, Shortcuts, objc.AutoreleasePool } {
+    let query = coords.query()
+    if weather.forecast.query != query { weather.forecast = Forecast { query: query.clone() } }
+    let cmd = weather_command(query, weather.forecast.modified)
+    let .Some(response) = e.collect(home, cmd, 12) else { return false }
+    let nordic = coords.lat >= 55.0 && coords.lat <= 72.0 && coords.lon >= 4.0 && coords.lon <= 32.0
+    let interval: i64 = if nordic { 3600 } else { 10800 }
+    weather.failed = !weather.forecast.accept(response, query, now, interval)
+    if weather.failed {
+        weather.retry = now + 300
+    } else {
+        weather.retry = 0
+        weather.forecast.save(home) catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not save weather cache.")
+        }
+    }
+    true
+}

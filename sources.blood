@@ -1,0 +1,120 @@
+namespace oversikt
+
+@derive(Copy, Eq)
+enum Provider { Codex, Claude }
+
+fn Provider.load(source: Provider, home: str) -> Reading needs { std.sys.Fs } {
+    let path = match source {
+        .Codex => "Library/Application Support/CodexBar/codex-account-snapshots.json"
+        .Claude => "Library/Caches/claude-code-stats-cache.json"
+    }
+    let raw = std.sys.Fs.read_text(std.path.join(home, path)) catch {
+        std.sys.IoError { .. } => return Reading { problem: if source == .Codex { "Waiting for CodexBar" } else { "Waiting for claude-code-stats" } }
+        std.Malformed { .. } => return Reading { problem: "Unreadable usage cache" }
+    }
+    let result: Option<Reading> = match source {
+        .Codex => try codex(raw)
+        .Claude => try claude(raw)
+    }
+    let .Some(data) = result else { return Reading { problem: "Could not read usage data" } }
+    if data.limits.is_empty() { return Reading { problem: "No usage windows reported", ..data } }
+    data
+}
+
+fn Reading.accept(mut previous: Reading, move next: Reading) {
+    if next.updated == 0 && !next.problem.is_empty() && !previous.limits.is_empty() {
+        previous.problem = next.problem
+    } else {
+        previous = move next
+    }
+}
+
+fn Reading.stale(r: Reading, now: i64) -> bool {
+    !r.problem.is_empty() || now - r.updated > 600 || r.updated > now + 60
+}
+
+struct Dashboard {
+    weather: Weather = Weather {}
+    agenda: Agenda = Agenda {}
+    backup: Backup = Backup {}
+    codex: Reading = Reading {}
+    claude: Reading = Reading {}
+    next_codex: i64 = 0
+    next_claude: i64 = 0
+    demo: bool = false
+}
+
+fn Dashboard.refresh(mut d: Dashboard, home: str, now: i64, active: u64 = ALL_CARDS) -> u64 needs { std.sys.Fs } {
+    if d.demo { return 0 }
+    let changed: u64 = 0
+    if active & CODEX_CARD != 0 && now >= d.next_codex {
+        let before = d.codex.clone()
+        d.codex.accept(Provider.Codex.load(home))
+        d.next_codex = now + CODEX_INTERVAL
+        if before != d.codex { changed = changed | CODEX_CARD }
+    }
+    if active & CLAUDE_CARD != 0 && now >= d.next_claude {
+        let before = d.claude.clone()
+        d.claude.accept(Provider.Claude.load(home))
+        d.next_claude = now + CLAUDE_INTERVAL
+        if before != d.claude { changed = changed | CLAUDE_CARD }
+    }
+    changed
+}
+
+fn Dashboard.sample(now: i64) -> Dashboard {
+    let next_hour = (now / 3600 + 1) * 3600
+    Dashboard {
+        demo: true
+        weather: sample_weather(now)
+        agenda: Agenda {
+            updated: now
+            items: [
+                Meeting { title: "Engineering sync", start: next_hour, end: next_hour + 1800, link: "demo" }
+                Meeting { title: "Design review", start: next_hour + 5400, end: next_hour + 7200 }
+            ]
+        }
+        backup: Backup {
+            updated: now, running: true, phase: "Copying files", problem: ""
+            percent: .Some(62.0), remaining: 720, copied: 38400000000
+            disks: [
+                BackupDisk { id: "1", name: "Studio NAS", kind: "Network", mounted: true, active: true,
+                             free: .Some(1200000000000), encrypted: .Some(true), last: "Today, 13:15" }
+                BackupDisk { id: "2", name: "Archive SSD", kind: "Local" }
+            ]
+        }
+        codex: Reading {
+            updated: now
+            detail: "dev@example.com (Pro)"
+            limits: [
+                Limit { label: "5h window", used: 34.0, minutes: 300, reset: .Some(now + 7260) }
+                Limit { label: "Weekly window", used: 63.0, minutes: 10080, reset: .Some(now + 231120) }
+            ]
+        }
+        claude: Reading {
+            updated: now
+            limits: [
+                Limit { label: "Session", used: 37.0, minutes: 300, reset: .Some(now + 8400) }
+                Limit { label: "Weekly", used: 68.0, minutes: 10080, reset: .Some(now + 263400) }
+                Limit { label: "Sonnet", used: 56.0, minutes: 10080, reset: .Some(now + 263400) }
+                Limit { label: "Opus", used: 22.0, minutes: 10080, reset: .Some(now + 263400) }
+            ]
+            detail: "$$184.30 / 30d  /  Extra 9%"
+        }
+    }
+}
+
+fn sample_weather(now: i64) -> Weather {
+    let f = Forecast { checked: now, expires: now + 3600 }
+    f.points.push(ForecastPoint { time: now, temp: 14.0, wind: 3.2, rain: .Some(0.0), symbol: "partlycloudy_day" })
+    let day: i64 = 1
+    let values: Vec<(str, f64, f64)> = [("clearsky_day", 17.0, 9.0), ("partlycloudy_day", 15.0, 8.0), ("rain", 12.0, 6.0),
+                                ("cloudy", 13.0, 8.0), ("clearsky_day", 16.0, 7.0)]
+    for (symbol, high, low) in values {
+        let noon = now + day * 86400
+        f.points.push(ForecastPoint { time: noon - 21600, temp: low, symbol: symbol.clone() })
+        f.points.push(ForecastPoint { time: noon, temp: high, symbol: symbol.clone() })
+        day += 1
+    }
+    Weather { forecast: f, place: "Oslo" }
+}

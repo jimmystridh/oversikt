@@ -1,0 +1,198 @@
+namespace oversikt
+
+// Send to this test process only. Neither keyboard nor mouse input leaves the app.
+priv extern service Probe {
+    fn create(allocator: Option<bloodkit.Obj>, group: u32, kind: u32, when: f64, flags: u32, mut event: Option<bloodkit.Obj>) -> i32 = "CreateEvent"
+    fn set(event: bloodkit.Obj, name: u32, kind: u32, bytes: u64, id: HotKeyID) -> i32 = "SetEventParameter"
+    fn send(event: bloodkit.Obj, target: bloodkit.Obj) -> i32 = "SendEventToEventTarget"
+    fn release(event: bloodkit.Obj) = "ReleaseEvent"
+    @objc("menu") fn menu(item: bloodkit.Obj) -> bloodkit.Obj
+    @objc("performActionForItemAtIndex:") fn select(menu: bloodkit.Obj, index: i64)
+    @objc("level") fn level(window: bloodkit.Obj) -> i64
+    @objc("ignoresMouseEvents") fn click_through(window: bloodkit.Obj) -> bool
+    @objc("blendingMode") fn blend(view: bloodkit.Obj) -> i64
+    @objc("state") fn state(view: bloodkit.Obj) -> i64
+    @objc("alphaValue") fn alpha(window: bloodkit.Obj) -> f64
+    @objc("superlayer") fn parent(layer: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("path") fn path(layer: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+    fn mouse(cls: objc.ObjcClass, kind: u64, move point: objc.CgPoint, flags: u64, time: f64, number: i64,
+             context: Option<bloodkit.Obj>, serial: i64, clicks: i64, pressure: f32) -> Option<bloodkit.Obj>
+}
+
+priv fn card_y(p: Pane) -> f64 needs { bloodkit.Mac } {
+    bloodkit.Mac.frame(p.window).origin.y + bloodkit.Mac.frame(p.view).origin.y + bloodkit.Mac.frame(p.view).size.height - 24.0
+}
+
+priv fn press(command: i64) needs { Probe, Shortcuts } {
+    let created: Option<bloodkit.Obj> = .None
+    let spec = EventType {}
+    assert Probe.create(.None, spec.group, spec.kind, 0.0, 0, mut created) == 0
+    assert created.is_some()
+    let .Some(event) = created else { return }
+    defer Probe.release(event)
+    assert Probe.set(event, 0x2D2D2D2D, 0x686B6964, 8, HotKeyID { id: command.to_u32() }) == 0
+    assert Probe.send(event, Shortcuts.target()) == 0
+}
+
+priv fn pointer(panel: bloodkit.Obj, kind: u64, x: f64, y: f64, flags: u64 = 0)
+    needs { Probe, Shortcuts, Desktop, bloodkit.Mac, bloodkit.Metal } {
+    let area = Desktop.visible(primary_screen())
+    let frame = bloodkit.Mac.frame(panel)
+    let local = objc.CgPoint.new(area.origin.x + x - frame.origin.x, area.origin.y + area.size.height - y - frame.origin.y)
+    let mouse = Probe.mouse(bloodkit.Mac.event_class(), kind, local, flags, 0.0, bloodkit.Mac.number(panel), .None, 1, 1, 1.0)
+    assert mouse.is_some()
+    if mouse is .Some(m) { Shortcuts.post(bloodkit.Mac.shared(bloodkit.Mac.app_class()), m, false) }
+}
+
+priv fn exercise_overlay() -> bool
+    needs { Probe, Shortcuts, Desktop, Attachment, bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText,
+            std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { bloodkit.Broken } {
+    let app = bloodkit.Mac.shared(bloodkit.Mac.app_class())
+    let _ = bloodkit.Mac.set_policy(app, 1)
+    bloodkit.Mac.finish_launching(app)
+    let pane = Pane.open(false)?
+    defer pane.close()
+    let surface = Surface.open(bloodkit.Mac.scale(pane.window))?
+    defer surface.close()
+    pane.configure(surface)
+    let home = "/test"
+    let board = Board.open(pane, surface, home)?
+    let panel = board.panel
+    let menu = Probe.menu(board.controls.item)
+    let claude = board.claude.window
+    let backup = board.backup.window
+    let weather = board.weather.window
+    let meeting = board.meeting.window
+    let level = Probe.level(pane.window)
+    board.positions.codex.y = 0
+    assert board.paint(surface, Dashboard.sample(6000), 6000)?
+    assert bloodkit.Mac.frame(meeting).size.height == board.bounds.meeting_height.to_f64() + 48.0
+    assert bloodkit.Mac.frame(meeting).size.height < HEIGHT.to_f64()
+    let codex_height = board.bounds.codex_height
+    assert board.paint(surface, Dashboard {}, 6000, BACKUP_CARD)?
+    assert board.bounds.codex_height == codex_height
+    assert board.paint(surface, Dashboard.sample(6000), 6000, BACKUP_CARD)?
+    let base = card_y(pane)
+    let claude_base = card_y(board.claude)
+    assert base == claude_base + 24.0
+    board.present(true, home)
+    assert board.visible_cards() == ALL_CARDS
+    let start = board.reveal.last
+    board.tick(start + 10_000_000)
+    assert card_y(pane) == card_y(board.claude) + 24.0
+    assert Probe.alpha(panel) == 0.0625 && Probe.alpha(weather) == Probe.alpha(panel)
+    board.tick(start + REVEAL_NS / 2)
+    assert Probe.alpha(panel) == 0.5 && Probe.alpha(weather) == 0.5
+    let shift: f64 = if board.reveal.reduced { 0.0 } else { 22.0 }
+    assert card_y(pane) == base - shift
+    assert card_y(board.claude) == claude_base - shift
+    board.present(false, home)
+    board.tick(board.reveal.last + REVEAL_NS / 4)
+    assert Probe.alpha(panel) == 0.25 && Probe.alpha(weather) == 0.25 && Probe.click_through(panel)
+    board.present(true, home)
+    assert board.reveal.progress() == 0.25 && !Probe.click_through(panel)
+    board.tick(board.reveal.last + REVEAL_NS)
+    assert Probe.alpha(panel) == 1.0 && Probe.alpha(meeting) == 1.0
+    assert card_y(pane) == base && card_y(board.claude) == claude_base
+    board.present(false, home)
+    let hide_start = board.reveal.last
+    board.tick(hide_start + 10_000_000)
+    assert card_y(pane) == card_y(board.claude) + 24.0
+    assert Probe.alpha(panel) == 0.9375 && Probe.alpha(meeting) == Probe.alpha(panel)
+    board.tick(hide_start + 160_000_000)
+    assert !bloodkit.Mac.visible(panel)
+    assert Probe.alpha(pane.window) == 1.0 && card_y(pane) == base
+    board.positions = Positions {}
+    board.place()
+    let before = bloodkit.Mac.frame(pane.window)
+    let e = Events { app, mode: bloodkit.text("kCFRunLoopDefaultMode")?, pane, board: .Some(board), start: 0, seconds: 0 }
+    defer { if e.board is .Some(b) { b.close() } }
+    assert Probe.click_through(pane.window) && Probe.click_through(claude) && Probe.click_through(backup)
+    assert Probe.click_through(weather) && Probe.click_through(meeting)
+    assert !bloodkit.Mac.visible(panel)
+    press(TOGGLE)
+    assert e.poll(0.1, home)
+    assert bloodkit.Mac.visible(panel)
+    assert e.board is .Some(active) && active.raised && active.controls.escape.is_some()
+    assert Probe.level(panel) > 0 && Probe.level(pane.window) > Probe.level(panel)
+    assert Probe.level(weather) == Probe.level(pane.window) && Probe.level(meeting) == Probe.level(weather)
+    assert Probe.level(claude) == Probe.level(pane.window) && Probe.level(backup) == Probe.level(claude)
+    assert Probe.blend(bloodkit.Mac.content(panel)) == 0 && Probe.state(bloodkit.Mac.content(panel)) == 1
+    pointer(panel, 1, 44.0, 44.0)
+    pointer(panel, 6, 74.0, 84.0)
+    assert e.poll(0.1, home)
+    let moving = bloodkit.Mac.frame(pane.window)
+    assert Probe.alpha(panel) == 1.0
+    assert moving.origin.x == before.origin.x + 24.0 && moving.origin.y == before.origin.y - 48.0
+    assert e.board is .Some(dragging) && dragging.grid is .Some(grid) && Probe.parent(grid).is_some() && Probe.path(grid).is_some()
+    assert Positions.load(home) == Positions {}
+    pointer(panel, 2, 94.0, 124.0)
+    assert e.poll(0.1, home)
+    assert e.board is .Some(dropped) && dropped.grid.is_none()
+    assert Positions.load(home).codex == Point { x: 72, y: 96 }
+    let after = bloodkit.Mac.frame(pane.window)
+    assert after.origin.x == before.origin.x + 48.0 && after.origin.y == before.origin.y - 72.0
+    pointer(panel, 1, 92.0, 116.0)
+    pointer(panel, 6, 137.0, 157.0)
+    pointer(panel, 6, 139.0, 159.0, OPTION_KEY)
+    assert e.poll(0.1, home)
+    assert e.board is .Some(free) && free.grid.is_none() && free.positions.codex == Point { x: 119, y: 139 }
+    pointer(panel, 2, 139.0, 159.0, OPTION_KEY)
+    pointer(panel, 1, 139.0, 159.0)
+    pointer(panel, 2, 139.0, 159.0)
+    assert e.poll(0.1, home)
+    assert Positions.load(home).codex == Point { x: 119, y: 139 }
+    pointer(panel, 1, 139.0, 159.0)
+    pointer(panel, 6, 160.0, 182.0)
+    press(DISMISS)
+    assert e.poll(0.1, home)
+    while e.board is .Some(exiting) && exiting.reveal.last != 0 { assert e.poll(0.1, home) }
+    assert !bloodkit.Mac.visible(panel) && Probe.level(pane.window) == level && Probe.level(backup) == level
+    assert Probe.level(weather) == level && Probe.level(meeting) == level
+    assert e.board is .Some(resting) && !resting.raised && resting.controls.escape.is_none() && resting.grid.is_none()
+    assert Positions.load(home).codex == Point { x: 144, y: 168 }
+    Probe.select(menu, 0)
+    assert e.poll(0.1, home)
+    assert bloodkit.Mac.visible(panel)
+    Probe.select(menu, 1)
+    assert e.poll(0.1, home)
+    assert Positions.load(home) == Positions {}
+    let disk_before = bloodkit.Mac.frame(backup)
+    pointer(panel, 1, 44.0, 284.0)
+    pointer(panel, 6, 97.0, 308.0)
+    pointer(panel, 2, 97.0, 308.0)
+    assert e.poll(0.1, home)
+    let moved = Positions.load(home)
+    assert moved.order[0] == .TimeMachine && moved.time_machine == Point { x: 72, y: 288 }
+    assert moved.codex == Positions {}.codex && moved.claude == Positions {}.claude
+    let disk_after = bloodkit.Mac.frame(backup)
+    assert disk_after.origin.x == disk_before.origin.x + 48.0 && disk_after.origin.y == disk_before.origin.y - 24.0
+    let area = Desktop.visible(primary_screen())
+    if area.size.width >= 1008.0 && area.size.height >= 432.0 {
+        pointer(panel, 1, 716.0, 44.0)
+        pointer(panel, 6, 664.0, 71.0)
+        pointer(panel, 2, 664.0, 71.0)
+        pointer(panel, 1, 950.0, 315.0)
+        pointer(panel, 6, 906.0, 350.0)
+        pointer(panel, 2, 906.0, 350.0)
+        assert e.poll(0.1, home)
+        let layout = Positions.load(home)
+        assert layout.weather == Point { x: 648, y: 48 }
+        assert layout.meeting == Point { x: 648, y: 264 }
+        assert layout.order[0] == .Meeting && layout.order[1] == .Weather
+        assert bloodkit.Mac.visible(panel)
+    }
+    pointer(panel, 1, 10.0, 10.0)
+    assert e.poll(0.1, home)
+    while e.board is .Some(closing) && closing.reveal.last != 0 { assert e.poll(0.1, home) }
+    !bloodkit.Mac.visible(panel)
+}
+
+test "hotkey, menu, drag, persistence, reset and both overlay dismissal paths" {
+    let dismissed = provide { Probe, Shortcuts, Desktop, Attachment, bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText,
+              objc.Runtime, objc.DarwinAutoreleasePool, std.sys.MemFs, std.sys.SystemStdio, std.sys.Clock.Fixed } {
+        objc.with_autorelease_pool() { exercise_overlay()? }
+    }
+    assert dismissed
+}

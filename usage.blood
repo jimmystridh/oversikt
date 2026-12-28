@@ -1,0 +1,133 @@
+namespace oversikt
+
+const COCOA_EPOCH: i64 = 978_307_200
+const CODEX_INTERVAL: i64 = 120
+const CLAUDE_INTERVAL: i64 = 30
+const CLAUDE_TTL: i64 = 240
+
+@derive(Eq)
+struct Limit {
+    label: str
+    used: f64
+    reset: Option<i64> = .None
+    minutes: i64 = 0
+}
+
+@derive(Eq)
+struct Reading {
+    updated: i64 = 0
+    limits: Vec<Limit> = []
+    detail: str = ""
+    problem: str = ""
+}
+
+fn bounded(percent: f64) -> f64 { std.num.clamp(percent, 0.0, 100.0) }
+
+fn cocoa(seconds: f64) -> i64 fails { std.Malformed } {
+    if seconds < 0.0 || seconds > 8.0e9 { fail std.Malformed { at: 0 } }
+    seconds.to_i64() + COCOA_EPOCH
+}
+
+fn unix_time(iso: str) -> i64 fails { std.Malformed } {
+    std.time.parse_rfc3339(iso)?.ns / 1_000_000_000
+}
+
+fn document(raw: str) -> std.json.Cursor fails { std.json.Bad, std.Malformed } {
+    let c = std.json.Cursor.new(raw)
+    c.skip_value()?
+    if !c.at_end() { fail std.Malformed { at: c.offset() } }
+    std.json.Cursor.new(raw)
+}
+
+fn codex(raw: str) -> Reading fails { std.json.Bad, std.Malformed } {
+    let records = document(raw)?.field("records")?
+    let latest = Reading {}
+    while records.next_elem()? is .Some(record) {
+        let .Some(s) = record.opt_field("snapshot")? else { continue }
+        let updated = cocoa(s.field("updatedAt")?.as_f64()?)?
+        if updated <= latest.updated { continue }
+        let limits: Vec<Limit> = []
+        for field in ["primary", "secondary", "tertiary"] {
+            let .Some(w) = s.opt_field(field)? else { continue }
+            let .Some(used) = w.opt_f64("usedPercent")? else { continue }
+            let minutes = w.opt_i64("windowMinutes")? ?? 0
+            if minutes == 0 && field == "primary" { minutes = 300 }
+            if minutes == 0 && field == "secondary" { minutes = 10080 }
+            if minutes < 0 || minutes > 525600 { minutes = 0 }
+            let label = if minutes == 300 { "5h window" }
+                else if minutes == 10080 { "Weekly window" }
+                else if minutes > 0 { duration(minutes) }
+                else { "Other window" }
+            let reset: Option<i64> = if w.opt_f64("resetsAt")? is .Some(t) { .Some(cocoa(t)?) } else { .None }
+            limits.push(Limit { label, used: bounded(used), reset, minutes })
+        }
+        let account = s.opt_str("accountEmail")? ?? ""
+        let plan = s.opt_str("loginMethod")? ?? ""
+        let detail = if account.is_empty() { plan } else if plan.is_empty() { account } else { "$account ($plan)" }
+        latest = Reading { updated, limits, detail }
+    }
+    latest
+}
+
+fn claude(raw: str) -> Reading fails { std.json.Bad, std.Malformed } {
+    let root = document(raw)?
+    let updated = unix_time(root.field("cached_at")?.as_str()?)?
+    let response = root.field("response")?
+    let limits: Vec<Limit> = []
+    for (field, label) in [("five_hour", "Session"), ("seven_day", "Weekly"), ("seven_day_sonnet", "Sonnet"), ("seven_day_opus", "Opus")] {
+        let .Some(w) = response.opt_field(field)? else { continue }
+        let .Some(used) = w.opt_f64("utilization")? else { continue }
+        let reset: Option<i64> = if w.opt_str("resets_at")? is .Some(t) { .Some(unix_time(t)?) } else { .None }
+        limits.push(Limit { label: label.clone(), used: bounded(used), reset, minutes: if field == "five_hour" { 300 } else { 10080 } })
+    }
+    let parts: Vec<str> = []
+    if root.opt_field("cost_data")? is .Some(cost) {
+        if cost.opt_f64("last_30d_cost_usd")? is .Some(usd) {
+            parts.push("$$${std.text.fmt_f64_fixed(usd, 2)} / 30d")
+        }
+    }
+    if response.opt_field("extra_usage")? is .Some(extra) {
+        if extra.bool_or("is_enabled", false)? && extra.opt_f64("utilization")? is .Some(percent) {
+            parts.push("Extra ${std.text.fmt_f64_fixed(percent, 0)}%")
+        }
+    }
+    Reading { updated, limits, detail: std.text.join(parts, "  /  ") }
+}
+
+fn duration(minutes: i64) -> str {
+    let n = std.num.max(minutes, 0)
+    let parts: Vec<str> = []
+    if n >= 1440 { parts.push("${n / 1440}d") }
+    if n % 1440 >= 60 { parts.push("${n % 1440 / 60}h") }
+    if n % 60 != 0 || n == 0 { parts.push("${n % 60}m") }
+    std.text.join(parts, " ")
+}
+
+fn rounded(n: f64) -> i64 { std.f64.floor(n + 0.5).to_i64() }
+
+struct Pace {
+    expected: f64
+    label: str
+    lasts: bool
+    forecast: str
+}
+
+fn Limit.pace(w: Limit, now: i64) -> Option<Pace> {
+    let .Some(reset) = w.reset else { return .None }
+    let left = reset - now
+    let total = w.minutes * 60
+    if left <= 0 || left >= total { return .None }
+    let elapsed = (total - left).to_f64()
+    let expected = 100.0 * elapsed / total.to_f64()
+    if expected < 3.0 { return .None }
+    let delta = w.used - expected
+    let label = if delta < -2.0 { "${rounded(-delta)}% in reserve" }
+        else if delta > 2.0 { "${rounded(delta)}% in deficit" }
+        else { "On pace" }
+    let lasts = delta <= 0.0
+    let forecast = if lasts { "Lasts until reset" } else {
+        let eta = elapsed * (100.0 - w.used) / w.used / 60.0
+        "Runs out in ${duration(rounded(eta))}"
+    }
+    .Some(Pace { expected, label, lasts, forecast })
+}

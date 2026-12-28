@@ -1,0 +1,137 @@
+namespace oversikt
+
+const BACKUP_INTERVAL: i64 = 60
+
+struct BackupDisk {
+    id: str
+    name: str
+    kind: str = ""
+    mounted: bool = false
+    active: bool = false
+    free: Option<i64> = .None
+    encrypted: Option<bool> = .None
+    last: str = ""
+}
+
+struct Backup {
+    updated: i64 = 0
+    running: bool = false
+    phase: str = ""
+    percent: Option<f64> = .None
+    remaining: i64 = 0
+    copied: i64 = 0
+    disks: Vec<BackupDisk> = []
+    problem: str = "Checking backup status..."
+}
+
+fn backup_phase(phase: str) -> str {
+    match phase {
+        "FindingChanges" => "Finding changes"
+        "Copying" => "Copying files"
+        "Thinning" => "Cleaning old backups"
+        "Finishing" => "Finishing backup"
+        "Starting" => "Starting backup"
+        "Mounting" => "Preparing disk"
+        "Stopping" => "Stopping backup"
+        "Paused" => "Backup paused"
+        _ => "Backing up"
+    }
+}
+
+fn backup_status(status: str, destinations: str, now: i64) -> Backup fails { std.json.Bad, std.Malformed, std.NotFound } {
+    let root = document(status)?
+    let running = root.field("Running")?.as_bool()?
+    let active = root.opt_str("DestinationID")? ?? root.str_or("DestinationUUID", "")?
+    let b = Backup { updated: now, running, problem: "" }
+    if running {
+        b.phase = backup_phase(root.str_or("BackupPhase", "")?)
+        let progress = root.opt_field("Progress")? ?? root
+        b.copied = progress.opt_i64("bytes")? ?? 0
+        let total = progress.opt_i64("totalBytes")? ?? progress.opt_i64("_raw_totalBytes")? ?? 0
+        let pct = progress.opt_f64("Percent")? ?? progress.opt_f64("_raw_Percent")? ?? root.opt_f64("Percent")? ?? -1.0
+        if pct >= 0.0 {
+            b.percent = .Some(bounded(if pct <= 1.0 { pct * 100.0 } else { pct }))
+        } else if total > 0 && b.copied >= 0 {
+            b.percent = .Some(bounded(b.copied.to_f64() * 100.0 / total.to_f64()))
+        }
+        let seconds = progress.opt_f64("TimeRemaining")? ?? root.opt_f64("TimeRemaining")? ?? 0.0
+        if seconds > 0.0 && seconds < 31536000.0 { b.remaining = rounded(seconds) }
+    }
+    let payload = document(destinations)?
+    let disks = payload.field("Destinations") ?? payload
+    while disks.next_elem()? is .Some(entry) {
+        let id = entry.opt_str("ID")? ?? entry.str_or("DestinationID", "")?
+        let disk = BackupDisk {
+            name: entry.str_or("Name", "Backup disk")?
+            kind: entry.str_or("Kind", "")?
+            mounted: !entry.str_or("MountPoint", "")?.is_empty()
+            active: running && !active.is_empty() && active == id
+            id
+            free: entry.opt_i64("BytesAvailable")?
+            encrypted: entry.opt_bool("Encrypted")?
+        }
+        if disk.active { b.disks.insert(0, disk)? } else { b.disks.push(disk) }
+    }
+    b
+}
+
+fn Backup.mounted(b: Backup) -> bool {
+    for d in b.disks { if d.mounted { return true } }
+    false
+}
+
+fn Backup.state(b: Backup) -> str {
+    if !b.problem.is_empty() { return if b.updated > 0 { "CACHED" } else { "WAITING" } }
+    if b.running { return "BACKING UP" }
+    if b.disks.is_empty() { return "NO DISK" }
+    if b.mounted() { "IDLE" } else { "WAITING" }
+}
+
+fn Backup.refresh(mut b: Backup, status: str, destinations: str, now: i64) {
+    let reading: Option<Backup> = try backup_status(status, destinations, now)
+    let .Some(next) = reading else {
+        let partial: Option<Backup> = try backup_status(status, "[]", now)
+        if partial is .Some(live) && live.running {
+            b = move live
+        } else {
+            b.problem = "Time Machine status unavailable"
+        }
+        return
+    }
+    for i in 0..next.disks.len() {
+        let id = next.disks[i].id
+        if id.is_empty() || !next.disks[i].mounted { continue }
+        for previous in b.disks {
+            if previous.id == id && previous.mounted {
+                next.disks[i].last = previous.last.clone()
+                break
+            }
+        }
+    }
+    b = move next
+}
+
+// Disk details can arrive later. Never overwrite the newer live status or
+// attribute a previous backup to another disk that happens to share its name.
+fn Backup.details(mut b: Backup, raw: str) fails { std.json.Bad, std.Malformed } {
+    let records = document(raw)?.field("destinations")?
+    while records.next_elem()? is .Some(entry) {
+        let id = entry.opt_str("id")? ?? ""
+        if id.is_empty() || !entry.bool_or("connected", false)? { continue }
+        for i in 0..b.disks.len() {
+            if b.disks[i].id != id || !b.disks[i].mounted { continue }
+            if entry.opt_i64("available_bytes")? is .Some(free) { b.disks[i].free = .Some(free) }
+            if entry.opt_bool("encrypted")? is .Some(encrypted) { b.disks[i].encrypted = .Some(encrypted) }
+            if entry.opt_str("last_backup")? is .Some(last) { b.disks[i].last = last }
+        }
+    }
+}
+
+fn storage_size(bytes: i64) -> str {
+    let amount = std.num.max(bytes, 0).to_f64()
+    if bytes >= 1_000_000_000_000 { return "${std.text.fmt_f64_fixed(amount / 1.0e12, 1)} TB" }
+    if bytes >= 1_000_000_000 { return "${std.text.fmt_f64_fixed(amount / 1.0e9, 1)} GB" }
+    if bytes >= 1_000_000 { return "${std.text.fmt_f64_fixed(amount / 1.0e6, 1)} MB" }
+    if bytes >= 1000 { return "${rounded(amount / 1000.0)} KB" }
+    "$bytes B"
+}
