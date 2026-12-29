@@ -110,6 +110,7 @@ fn Dashboard.sample(now: i64) -> Dashboard {
 
 fn sample_weather(now: i64, lake: bool = false) -> Weather {
     let f = Forecast { checked: now, expires: now + 3600 }
+    if !lake { f.locality = "Oslo" }
     let hour_start = now / 3600 * 3600
     f.points.push(ForecastPoint { time: hour_start, temp: if lake { 16.0 } else { 18.0 }, wind: if lake { 3.4 } else { 2.1 },
                                   rain: .Some(0.0), symbol: if lake { "clearsky_day" } else { "partlycloudy_day" } })

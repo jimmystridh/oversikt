@@ -24,11 +24,11 @@ fn rect(mut out: Vec<bloodkit.Quad>, x: f32, y: f32, w: f32, h: f32, radius: f32
     out.push(bloodkit.Quad { x, y, w, h, radius, ink, kind })
 }
 
-fn fit(atlas: bloodkit.Atlas, value: str, width: f32) -> str {
+fn fit(atlas: bloodkit.Atlas, value: str, width: f32, style: bloodkit.Style = .Body) -> str {
     let s = value[0..value.floor_char_boundary(std.num.min(value.len(), 96))].clone()
-    if s.len() == value.len() && text_width(atlas, .Body, s) <= width { return s }
+    if s.len() == value.len() && text_width(atlas, style, s) <= width { return s }
     let n = s.len()
-    while n > 0 && text_width(atlas, .Body, s[0..n]) + text_width(atlas, .Body, "...") > width {
+    while n > 0 && text_width(atlas, style, s[0..n]) + text_width(atlas, style, "...") > width {
         n = s.floor_char_boundary(n - 1)
     }
     "${s[0..n]}..."

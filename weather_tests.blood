@@ -79,3 +79,19 @@ test "location age and accuracy bound last known forecasts" {
     assert !usable_location(0, -1.0)
     assert !usable_location(0, 25001.0)
 }
+
+test "the local name follows its cached forecast and failed lookups back off" {
+    let w = Weather { forecast: Forecast { query: "lat=59.91&lon=10.75" } }
+    assert !w.needs_locality(100)
+    w.fix_time = 100
+    assert w.needs_locality(100)
+    w.locality_retry = 1000
+    assert !w.needs_locality(999) && w.needs_locality(1000)
+    w.forecast.locality = "Oslo"
+    assert !w.needs_locality(2000)
+    provide { std.sys.MemFs } {
+        w.forecast.save("/home")?
+        let saved = Forecast.load("/home")
+        assert saved.locality == "Oslo" && saved.query == w.forecast.query
+    }
+}

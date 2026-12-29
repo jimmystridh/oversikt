@@ -66,3 +66,34 @@ fn Locator.current(mut l: Locator, now: i64) -> Option<Coordinates> needs { Desk
     l.measured = now - age
     .Some(pos)
 }
+
+// Pass only the rounded forecast query to Apple's geocoder. Never request a street address.
+const LOCALITY_SCRIPT: str = r#"
+ObjC.import('Foundation')
+ObjC.import('CoreLocation')
+function run(args) {
+  const [lat, lon] = args[0].split('&').map(part => Number(part.split('=')[1]))
+  const pos = $.NSClassFromString('CLLocation').alloc.initWithLatitudeLongitude(lat, lon)
+  const geocoder = $.NSClassFromString('CLGeocoder').alloc.init
+  let done = false, name = ''
+  geocoder.reverseGeocodeLocationCompletionHandler(pos, (places, error) => {
+    if (places && places.count) {
+      const first = places.firstObject
+      name = ObjC.unwrap(first.locality) || ObjC.unwrap(first.subLocality) ||
+             ObjC.unwrap(first.subAdministrativeArea) || ObjC.unwrap(first.administrativeArea) || ''
+    }
+    done = true
+  })
+  const deadline = Date.now() + 5000
+  while (!done && Date.now() < deadline) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.1))
+  return name
+}
+"#
+
+fn locality_command(query: str) -> std.sys.Command {
+    std.sys.argv_command(["/usr/bin/osascript", "-l", "JavaScript", "-e", LOCALITY_SCRIPT, query.clone()])
+}
+
+fn Weather.needs_locality(w: Weather, now: i64) -> bool {
+    w.fix_time > 0 && !w.forecast.query.is_empty() && w.forecast.locality.is_empty() && now >= w.locality_retry
+}

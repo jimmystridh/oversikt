@@ -220,6 +220,20 @@ fn show(opt: Options) -> u8
                         open = events.read_weather(home, mut data.weather, pos, now)
                         dirty = dirty | WEATHER_CARD
                     }
+                    if open && data.weather.needs_locality(now) {
+                        data.weather.locality_retry = now + 900
+                        let cmd = locality_command(data.weather.forecast.query)
+                        if events.collect(home, cmd, 7) is .Some(raw) {
+                            let name = raw.trim()
+                            if !name.is_empty() && name.len() <= 256 && !name.contains("\n") {
+                                data.weather.forecast.locality = name.clone()
+                                data.weather.forecast.save(home) catch {
+                                    std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not save local forecast name.")
+                                }
+                                dirty = dirty | WEATHER_CARD
+                            }
+                        } else { open = false }
+                    }
                 }
             } else if !opt.cache_only && active & LAKE_CARD != 0 && now >= next_lake {
                 next_lake = now + 900

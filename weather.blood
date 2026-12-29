@@ -17,6 +17,7 @@ struct ForecastPoint {
 struct Forecast {
     points: Vec<ForecastPoint> = []
     query: str = ""
+    locality: str = ""
     modified: str = ""
     checked: i64 = 0
     expires: i64 = 0
@@ -26,6 +27,7 @@ struct Weather {
     forecast: Forecast = Forecast {}
     authorization: i32 = -1
     fix_time: i64 = 0
+    locality_retry: i64 = 0
     failed: bool = false
     retry: i64 = 0
 }
@@ -159,7 +161,10 @@ fn Forecast.accept(mut f: Forecast, response: str, query: str, now: i64, interva
 fn Events.read_weather(mut e: Events, home: str, mut weather: Weather, coords: Coordinates, now: i64, lake: bool = false) -> bool
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, bloodkit.Mac, bloodkit.Metal, Desktop, Shortcuts, objc.AutoreleasePool } {
     let query = if lake { lake_query() } else { coords.query() }
-    if weather.forecast.query != query { weather.forecast = Forecast { query: query.clone() } }
+    if weather.forecast.query != query {
+        weather.forecast = Forecast { query: query.clone() }
+        weather.locality_retry = 0
+    }
     let cmd = weather_command(query, weather.forecast.modified)
     let .Some(response) = e.collect(home, cmd, 12) else { return false }
     let nordic = coords.lat >= 55.0 && coords.lat <= 72.0 && coords.lon >= 4.0 && coords.lon <= 32.0

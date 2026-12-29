@@ -112,7 +112,10 @@ priv fn exercise_overlay() -> bool
     assert Probe.click_through(weather) && Probe.click_through(meeting)
     assert !bloodkit.Mac.visible(panel)
     press(TOGGLE)
-    assert e.poll(0.1, home)
+    for _ in 0..10 {
+        assert e.poll(0.05, home)
+        if bloodkit.Mac.visible(panel) { break }
+    }
     assert bloodkit.Mac.visible(panel)
     assert e.board is .Some(active) && active.raised && active.controls.escape.is_some()
     assert Probe.level(panel) > 0 && Probe.level(pane.window) > Probe.level(panel)

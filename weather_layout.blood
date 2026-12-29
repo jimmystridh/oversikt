@@ -73,7 +73,9 @@ fn weather_card(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, left: f32, w
     rect(mut out, left, 24.0, CARD_WIDTH, 141.0, 0.0, scene, if lake { 19.0 } else { 20.0 })
     let accent = if lake { AQUA } else { BLUE }
     rect(mut out, x, 41.0, 18.0, 18.0, 0.0, accent, if lake { 22.0 } else { 17.0 })
-    label(mut out, atlas, if lake { "Stensjön" } else { "My location" }, x + 25.0, 56.0, FORE, .Title, 0.64)
+    let title = if lake { "Stensjön" } else if local_missing || f.locality.is_empty() { "Local weather" } else { f.locality.clone() }
+    let room = CONTENT - 35.0 - text_width(atlas, .Strong, state) * 0.78
+    label(mut out, atlas, fit(atlas, title, room / 0.64, .Title), x + 25.0, 56.0, FORE, .Title, 0.64)
     label(mut out, atlas, state, x + CONTENT, 55.0, accent, .Strong, 0.78, true)
     if water is .Some(reading) { water_row(mut out, atlas, x, reading, now, demo) }
     let credit = if lake { "Yr / MET Norway   /   Mölndal Energi" } else { "Yr / MET Norway" }

@@ -42,7 +42,7 @@ The most recently selected widget sits in front. Positions and stacking order ar
 | Claude Code | Remaining quota, pace and projected exhaustion | The `claude-code-stats` cache or collector |
 | Time Machine | Backup progress and destinations | macOS Time Machine |
 | Stensjön | Lake weather, water temperature, seven-day trend and five-day forecast | Internet connection |
-| My location | Local conditions, the next four hours and a five-day forecast | macOS Location Services |
+| Local weather | Local conditions, the next four hours and a five-day forecast | macOS Location Services |
 | Next Meeting | Two upcoming or active meetings and a join button | `gog` with Google Calendar access |
 
 Each integration works independently. The build does not install the optional tools. The paths and cache formats below describe what this prototype expects.
@@ -53,7 +53,7 @@ Each integration works independently. The build does not install the optional to
 
 **Stensjön** stays pinned to the lake in Mölndal, Sweden. The weather forecast uses 57.6581° N, 12.0451° E. The separate water reading comes from [Mölndal Energi](https://www.molndalenergi.se/badtemperatur). The time next to the water temperature is the measurement time. Readings older than three hours are hidden. The chart compares seven consecutive daily values, with the change from the first to the last. The chart is hidden if a day is missing. Water data refreshes every 15 minutes.
 
-**My location** requests a fix from macOS on launch and every 15 minutes. It rounds coordinates to two decimal places before sending them to MET Norway. A location older than an hour is marked **LAST FIX** with the day and time. After 24 hours the card stops using that location. To allow access, open System Settings → Privacy & Security → Location Services and enable Översikt. Both weather cards move independently. Existing layouts keep the local weather card in its previous position and add the lake beside it where space permits.
+**Local weather** requests a fix from macOS on launch and every 15 minutes. It rounds coordinates to two decimal places before sending them to MET Norway. The heading shows the town or city returned by Apple’s Core Location geocoder for that same forecast point. Översikt uses the built-in macOS JavaScript bridge via `osascript` for this lookup and caches the name with the forecast. If no name is available, the heading reads **Local weather**. A location older than an hour is marked **LAST FIX** with the day and time. After 24 hours the card stops using that location. To allow access, open System Settings → Privacy & Security → Location Services and enable Översikt. Both weather cards move independently. Existing layouts keep the local weather card in its previous position and add the lake beside it where space permits.
 
 For Next Meeting, Översikt reads the account list in `~/Library/Application Support/streamdeckd/config.toml`. The daemon does not need to be running. Other sections, including saved locations, are ignored.
 
