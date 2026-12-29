@@ -38,3 +38,44 @@ test "conditional weather requests respect expiry, preserve good data and stay l
         assert saved.points.len() == 5 && saved.query == query && saved.expires == f.expires
     }
 }
+
+test "lake samples use the selected sensor and reject stale readings" {
+    let water = Water {}
+    let raw = r#"[{"lakeId":"other","temperature":12,"timestamp":1798555220},{"lakeId":"A84041BDC1864B41","temperature":3.5,"timestamp":1798555220}]"#
+    assert water.update(raw, 1798558465, false)?
+    assert water.temperature == 3.5 && water.measured == 1798555220
+    assert !water.update(raw, 1798758465, false)?
+    assert !water.update("[]", 1798558465, false)?
+}
+
+test "local and lake caches cannot overwrite one another" {
+    provide { std.sys.MemFs } {
+        Forecast { query: lake_query() }.save("/home", true)?
+        Forecast { query: "local" }.save("/home")?
+        assert Forecast.load("/home", true).query == lake_query()
+        assert Forecast.load("/home").query == "local"
+    }
+}
+
+test "the lake uses its own precise query and seven chronological daily values" {
+    assert lake_query() == "lat=57.6581&lon=12.0451"
+    let water = Water {}
+    let samples: Vec<str> = []
+    for i in 0..7 {
+        let t = 1798502400 - i.to_i64() * 86400
+        samples.push("{\"timestamp\":$t,\"temperature\":$i}")
+    }
+    let series = std.text.join(samples, ",")
+    let raw = "{\"daily\":[{\"lakeId\":\"$SENSOR\",\"temperatures\":[$series]}]}"
+    assert water.update(raw, 1798558465, true)?
+    assert water.days.len() == 7 && water.days[0] == 6.0 && water.days[6] == 0.0
+    assert !water.update(raw, 1798758465, true)?
+}
+
+test "location age and accuracy bound last known forecasts" {
+    assert usable_location(56688, 35.0)
+    assert !usable_location(86401, 35.0)
+    assert !usable_location(-61, 35.0)
+    assert !usable_location(0, -1.0)
+    assert !usable_location(0, 25001.0)
+}

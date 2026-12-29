@@ -11,6 +11,7 @@ struct Locator {
     delegate: bloodkit.Obj
     prompt: bool
     next: i64 = 0
+    measured: i64 = 0
 }
 
 fn Locator.open(prompt: bool) -> Option<Locator> needs { Desktop, Shortcuts, bloodkit.Mac } {
@@ -34,13 +35,16 @@ fn Locator.close(l: Locator) needs { Desktop, bloodkit.Mac } {
     bloodkit.Mac.release(l.delegate)
 }
 
+fn usable_location(age: i64, accuracy: f64) -> bool {
+    age >= -60 && age <= 86400 && accuracy >= 0.0 && accuracy <= 25000.0
+}
+
 fn Locator.current(mut l: Locator, now: i64) -> Option<Coordinates> needs { Desktop } {
     let status = Desktop.authorization(l.manager)
     if status != 3 {
         if status == 0 && l.prompt {
-            Desktop.request_location(l.manager)
+            Desktop.request_access(l.manager)
             l.prompt = false
-            l.next = now + 30
         }
         return .None
     }
@@ -48,10 +52,17 @@ fn Locator.current(mut l: Locator, now: i64) -> Option<Coordinates> needs { Desk
         Desktop.request_location(l.manager)
         l.next = now + 900
     }
-    let .Some(fix) = Desktop.fix(l.manager) else { return .None }
+    let .Some(fix) = Desktop.fix(l.manager) else {
+        l.next = std.num.min(l.next, now + 60)
+        return .None
+    }
     let accuracy = Desktop.uncertainty(fix)
     let age = now - Desktop.unix(Desktop.timestamp(fix)).to_i64()
     let pos = Desktop.coordinate(fix)
-    if age < -60 || age > 3600 || accuracy < 0.0 || accuracy > 25000.0 || !pos.valid() { return .None }
+    if !usable_location(age, accuracy) || !pos.valid() {
+        l.next = std.num.min(l.next, now + 60)
+        return .None
+    }
+    l.measured = now - age
     .Some(pos)
 }

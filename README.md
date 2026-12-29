@@ -1,8 +1,8 @@
 # Översikt
 
-Översikt puts five click-through widgets on your Mac desktop. Press **Control–Option–Command–O** to bring them above your windows on a blurred background. Press **Escape** to put them back.
+Översikt puts six click-through widgets on your Mac desktop. Press **Control–Option–Command–O** to bring them above your windows on a blurred background. Press **Escape** to put them back.
 
-<img src="docs/preview.png" width="1032" alt="Five demo widgets showing Codex and Claude Code quota forecasts, Time Machine progress, Oslo weather and two upcoming meetings.">
+<img src="docs/preview.png" width="1368" alt="Six demo widgets showing Codex and Claude Code quotas, Time Machine, Stensjön water temperature, local weather and upcoming meetings.">
 
 *Rendered by Översikt with mock data. You can reproduce this screenshot without signing in to any services.*
 
@@ -41,7 +41,8 @@ The most recently selected widget sits in front. Positions and stacking order ar
 | Codex | Remaining quota, pace and reset time | CodexBar writing account snapshots |
 | Claude Code | Remaining quota, pace and projected exhaustion | The `claude-code-stats` cache or collector |
 | Time Machine | Backup progress and destinations | macOS Time Machine |
-| Weather | Current conditions and a five-day forecast | Location Services or saved coordinates |
+| Stensjön | Lake weather, water temperature, seven-day trend and five-day forecast | Internet connection |
+| My location | Local conditions, the next four hours and a five-day forecast | macOS Location Services |
 | Next Meeting | Two upcoming or active meetings and a join button | `gog` with Google Calendar access |
 
 Each integration works independently. The build does not install the optional tools. The paths and cache formats below describe what this prototype expects.
@@ -50,16 +51,13 @@ Each integration works independently. The build does not install the optional to
 
 ### Location and calendars
 
-On first launch, allow location access in macOS for the local forecast. Översikt requests a single fix every 15 minutes. It rounds latitude and longitude to two decimal places before sending them to MET Norway. **LOCAL** indicates the Mac's location. When the Mac has no recent fix, **SAVED** identifies the location from your Stream Deck settings. To change permission, open System Settings → Privacy & Security → Location Services.
+**Stensjön** stays pinned to the lake in Mölndal, Sweden. The weather forecast uses 57.6581° N, 12.0451° E. The separate water reading comes from [Mölndal Energi](https://www.molndalenergi.se/badtemperatur). The time next to the water temperature is the measurement time. Readings older than three hours are hidden. The chart compares seven consecutive daily values, with the change from the first to the last. The chart is hidden if a day is missing. Water data refreshes every 15 minutes.
 
-The app reads the one-line settings below from `~/Library/Application Support/streamdeckd/config.toml`. Leave an existing file in place. The daemon does not need to be running. This example uses a sample location and account.
+**My location** requests a fix from macOS on launch and every 15 minutes. It rounds coordinates to two decimal places before sending them to MET Norway. A location older than an hour is marked **LAST FIX** with the day and time. After 24 hours the card stops using that location. To allow access, open System Settings → Privacy & Security → Location Services and enable Översikt. Both weather cards move independently. Existing layouts keep the local weather card in its previous position and add the lake beside it where space permits.
+
+For Next Meeting, Översikt reads the account list in `~/Library/Application Support/streamdeckd/config.toml`. The daemon does not need to be running. Other sections, including saved locations, are ignored.
 
 ```toml
-[location]
-name = "Oslo"
-latitude = 59.91
-longitude = 10.75
-
 [meetings]
 accounts = ["me@example.com", "work@example.com"]
 ```
@@ -83,10 +81,10 @@ bin=build/Oversikt.app/Contents/MacOS/oversikt
 The intervals below apply while a card is visible. After the initial draw, macOS visibility notifications let Översikt skip drawing covered cards and check their data on a shared 15-minute schedule. Uncovering a card or opening the overlay shows cached content immediately and resumes any overdue checks. The app keeps the Metal layers ready, sized to each card and its shadow.
 
 - **Codex** reads `~/Library/Application Support/CodexBar/codex-account-snapshots.json` every two minutes. Keep CodexBar running to refresh that file. Översikt uses the most recently updated account, displays its email and plan when available, and shows only the quota windows the provider reports.
-- **Claude Code** reads `~/Library/Caches/claude-code-stats-cache.json` every 30 seconds. When the file is absent or at least four minutes old, Översikt runs the existing `~/.cargo/bin/claude-code-stats --token-limit 120000000 --lookback-hours 120` collector. The collector handles authentication and writes its usual cache. Pass `--cache-only` to skip this step. In this mode the app uses local usage and weather caches, leaves Time Machine and calendar checks disabled, and skips Location Services.
+- **Claude Code** reads `~/Library/Caches/claude-code-stats-cache.json` every 30 seconds. When the file is absent or at least four minutes old, Översikt runs the existing `~/.cargo/bin/claude-code-stats --token-limit 120000000 --lookback-hours 120` collector. The collector handles authentication and writes its usual cache. Pass `--cache-only` to skip this step. In this mode the app uses local usage and lake forecast caches, leaves Time Machine and calendar checks disabled, and skips Location Services.
 - Both Codex and Claude Code show usage in the bar and the percentage left below it. The tick marks the share of the window that has elapsed. The forecast assumes the current average rate continues. Pace appears after 3% of the window. Claude’s optional model limits, 30-day cost and extra usage come from its cache.
 - **Time Machine** checks `tmutil status -X` and `tmutil destinationinfo -X` every minute. It shows the current phase, progress, bytes copied, time remaining and active disk when macOS reports them. A network destination can be configured without being mounted. When a disk is mounted, the optional Übersicht helper at `~/.cargo/bin/timemachine-status` has six seconds to supply free space, encryption status and the latest backup date. The card stays usable if the helper is missing or times out. These checks are read-only and the app keeps backup information in memory.
-- **Weather** uses [MET Norway Locationforecast](https://api.met.no/weatherapi/locationforecast/2.0/documentation), the forecast service behind Yr. The current hour shows temperature, wind in m/s and precipitation in mm for the next hour when available. Daily highs and lows use forecast samples for each of the next five local days. Icons use the condition closest to noon. The app caches the rounded query and forecast in `~/Library/Caches/local.oversikt.desktop/forecast.json`, respects server expiry and checks for changes at most hourly in the Nordic region or every three hours elsewhere. Forecast data © Norwegian Meteorological Institute, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), rounded and grouped by Översikt.
+- **Weather** uses [MET Norway Locationforecast](https://api.met.no/weatherapi/locationforecast/2.0/documentation), the forecast service behind Yr. The current hour shows temperature, wind in m/s and precipitation in mm for the next hour when available. Daily highs and lows use forecast samples for each of the next five local days. Icons use the condition closest to noon. The app caches the rounded query and forecast in separate `local.json` and `lake.json` files under `~/Library/Caches/local.oversikt.desktop/`, respects server expiry and checks for changes at most hourly in the Nordic region or every three hours elsewhere. Forecast data © Norwegian Meteorological Institute, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), rounded and grouped by Översikt.
 - **CACHED** indicates an old reading or a failed read after a successful one. **WAITING** indicates missing usage limits, a pending status check or an unmounted backup destination. It also appears while waiting for location or calendar data. Update times use the Mac's local time zone. The live desktop can show account and cost information and disk names. Demo and snapshot modes use synthetic data exclusively.
 
 ## Rendering and checks

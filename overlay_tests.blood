@@ -169,18 +169,18 @@ priv fn exercise_overlay() -> bool
     let disk_after = bloodkit.Mac.frame(backup)
     assert disk_after.origin.x == disk_before.origin.x + 48.0 && disk_after.origin.y == disk_before.origin.y - 24.0
     let area = Desktop.visible(primary_screen())
-    if area.size.width >= 1008.0 && area.size.height >= 432.0 {
+    if area.size.width >= 1008.0 && area.size.height >= 576.0 {
         pointer(panel, 1, 716.0, 44.0)
         pointer(panel, 6, 664.0, 71.0)
         pointer(panel, 2, 664.0, 71.0)
-        pointer(panel, 1, 950.0, 315.0)
-        pointer(panel, 6, 906.0, 350.0)
-        pointer(panel, 2, 906.0, 350.0)
+        pointer(panel, 1, 950.0, 459.0)
+        pointer(panel, 6, 906.0, 494.0)
+        pointer(panel, 2, 906.0, 494.0)
         assert e.poll(0.1, home)
         let layout = Positions.load(home)
-        assert layout.weather == Point { x: 648, y: 48 }
-        assert layout.meeting == Point { x: 648, y: 264 }
-        assert layout.order[0] == .Meeting && layout.order[1] == .Weather
+        assert layout.lake == Point { x: 648, y: 48 }
+        assert layout.meeting == Point { x: 648, y: 408 }
+        assert layout.order[0] == .Meeting && layout.order[1] == .Lake
         assert bloodkit.Mac.visible(panel)
     }
     pointer(panel, 1, 10.0, 10.0)

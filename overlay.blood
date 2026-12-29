@@ -6,6 +6,7 @@ struct Board {
     codex: Pane
     claude: Pane
     backup: Pane
+    lake: Pane
     weather: Pane
     meeting: Pane
     panel: bloodkit.Obj
@@ -28,6 +29,9 @@ fn Board.open(codex: Pane, surface: Surface, home: str) -> Board
     let backup = Pane.open(false)?
     errdefer backup.close()
     backup.configure(surface)
+    let lake = Pane.open(false)?
+    errdefer lake.close()
+    lake.configure(surface)
     let weather = Pane.open(false)?
     errdefer weather.close()
     weather.configure(surface)
@@ -35,7 +39,7 @@ fn Board.open(codex: Pane, surface: Surface, home: str) -> Board
     errdefer meeting.close()
     meeting.configure(surface)
     let board = Board {
-        codex, claude, backup, weather, meeting, controls: Controls.open()?, panel: blur_panel(), positions: Positions.load(home)
+        codex, claude, backup, lake, weather, meeting, controls: Controls.open()?, panel: blur_panel(), positions: Positions.load(home)
         bounds: Bounds { width: 0, height: 0 }
     }
     board.place()
@@ -48,6 +52,7 @@ fn Board.close(b: Board) needs { bloodkit.Mac, Shortcuts } {
     if b.grid is .Some(grid) { bloodkit.Mac.release(grid) }
     bloodkit.Mac.release(b.panel)
     b.meeting.close()
+    b.lake.close()
     b.weather.close()
     b.backup.close()
     b.claude.close()
@@ -80,6 +85,7 @@ fn Board.pane(b: Board, w: Widget) -> Pane {
         .Codex => b.codex
         .Claude => b.claude
         .TimeMachine => b.backup
+        .Lake => b.lake
         .Weather => b.weather
         .Meeting => b.meeting
     }
@@ -95,7 +101,8 @@ const CLAUDE_CARD: u64 = 2
 const BACKUP_CARD: u64 = 4
 const WEATHER_CARD: u64 = 8
 const MEETING_CARD: u64 = 16
-const ALL_CARDS: u64 = 31
+const LAKE_CARD: u64 = 32
+const ALL_CARDS: u64 = 63
 
 const OCCLUSION_VISIBLE: u64 = 2
 
@@ -104,6 +111,7 @@ fn Widget.bit(w: Widget) -> u64 {
         .Codex => CODEX_CARD
         .Claude => CLAUDE_CARD
         .TimeMachine => BACKUP_CARD
+        .Lake => LAKE_CARD
         .Weather => WEATHER_CARD
         .Meeting => MEETING_CARD
     }
@@ -130,6 +138,7 @@ fn Board.paint(mut b: Board, surface: Surface, data: Dashboard, now: i64, cards:
             .Codex => card(mut out, surface.atlas, 24.0, .Codex, data.codex, now, data.demo)
             .Claude => card(mut out, surface.atlas, 24.0, .Claude, data.claude, now, data.demo)
             .TimeMachine => backup_card(mut out, surface.atlas, 24.0, data.backup, data.demo)
+            .Lake => weather_card(mut out, surface.atlas, 24.0, data.lake, now, data.demo, .Some(data.water.clone()))
             .Weather => weather_card(mut out, surface.atlas, 24.0, data.weather, now, data.demo)
             .Meeting => { b.join_url = meeting_card(mut out, surface.atlas, 24.0, 24.0, data.agenda, now, data.demo) }
         }
@@ -139,6 +148,7 @@ fn Board.paint(mut b: Board, surface: Surface, data: Dashboard, now: i64, cards:
             .Codex => { b.bounds.codex_height = h }
             .Claude => { b.bounds.claude_height = h }
             .TimeMachine => { b.bounds.backup_height = h }
+            .Lake => { b.bounds.lake_height = h }
             .Weather => { b.bounds.weather_height = h }
             .Meeting => { b.bounds.meeting_height = h }
         }

@@ -135,18 +135,16 @@ fn show(opt: Options) -> u8
     defer { if locator is .Some(l) { l.close() } }
     if !opt.demo {
         data.weather.forecast = Forecast.load(home)
-        if settings.saved is .Some(pos) && data.weather.forecast.query == pos.query() {
-            data.weather.place = settings.name.clone()
-        } else if !data.weather.forecast.points.is_empty() {
-            data.weather.place = "Saved forecast"
-        }
+        data.lake.forecast = Forecast.load(home, true)
+        if data.lake.forecast.query != lake_query() { data.lake.forecast = Forecast {} }
         if opt.cache_only {
             data.weather.failed = true
             data.agenda.message = "Live checks disabled in cache-only mode"
         }
     }
     let next_place: i64 = 0
-    let fallback_after = now_sec() + 5
+    let startup_until = now_sec() + 30
+    let next_lake: i64 = 0
     let next_minute: i64 = 0
     let next_hour: i64 = 0
     let next_attempt: i64 = 0
@@ -168,7 +166,7 @@ fn show(opt: Options) -> u8
             }
             if now >= next_hour {
                 next_hour = (now / 3600 + 1) * 3600
-                dirty = dirty | WEATHER_CARD
+                dirty = dirty | WEATHER_CARD | LAKE_CARD
             }
             let scale_now = bloodkit.Mac.scale(pane.window)
             if scale_now != surface.atlas.scale.to_f64() {
@@ -177,6 +175,7 @@ fn show(opt: Options) -> u8
                 if events.board is .Some(b) {
                     b.claude.configure(surface)
                     b.backup.configure(surface)
+                    b.lake.configure(surface)
                     b.weather.configure(surface)
                     b.meeting.configure(surface)
                 }
@@ -197,29 +196,38 @@ fn show(opt: Options) -> u8
                     dirty -= pending
                 }
             }
-            if !opt.cache_only && active & WEATHER_CARD != 0 && now >= next_place {
-                let wait_for_fix = false
+            if !opt.cache_only && (active & WEATHER_CARD != 0 || now < startup_until) && now >= next_place {
                 let fix: Option<Coordinates> = .None
+                let status: i32 = -1
+                let measured: i64 = 0
                 if locator.take() is .Some(l) {
                     let l = l
                     fix = l.current(now)
-                    wait_for_fix = now < fallback_after && Desktop.authorization(l.manager) == 3
+                    status = Desktop.authorization(l.manager)
+                    if fix.is_some() { measured = l.measured }
                     locator = .Some(l)
                 }
-                next_place = now + (if fix.is_some() { 60 } else { 5 })
-                if fix.is_some() != data.weather.current { dirty = dirty | WEATHER_CARD }
-                data.weather.current = fix.is_some()
-                let position = if fix.is_some() || wait_for_fix { fix } else { settings.saved }
-                if position is .Some(pos) {
-                    let place = if fix.is_some() { "Local Weather" } else { settings.name.clone() }
-                    if data.weather.place != place { dirty = dirty | WEATHER_CARD }
-                    data.weather.place = move place
+                if data.weather.authorization != status || next_place == 0 {
+                    data.weather.authorization = status
+                    dirty = dirty | WEATHER_CARD
+                }
+                next_place = now + (if (status == 0 || status == 3) && now < startup_until && fix.is_none() { 3 } else { 60 })
+                if measured != data.weather.fix_time { dirty = dirty | WEATHER_CARD }
+                data.weather.fix_time = measured
+                if fix is .Some(pos) {
                     if pos.query() != data.weather.forecast.query ||
                        (now >= data.weather.forecast.expires && now >= data.weather.retry) {
                         open = events.read_weather(home, mut data.weather, pos, now)
                         dirty = dirty | WEATHER_CARD
                     }
                 }
+            } else if !opt.cache_only && active & LAKE_CARD != 0 && now >= next_lake {
+                next_lake = now + 900
+                if now >= data.lake.forecast.expires && now >= data.lake.retry {
+                    open = events.read_weather(home, mut data.lake, STENSJON, now, true)
+                }
+                if open { open = events.read_water(home, mut data.water, now) }
+                dirty = dirty | LAKE_CARD
             } else if !opt.cache_only && active & MEETING_CARD != 0 && now >= data.agenda.next_read {
                 open = events.read_agenda(home, settings.accounts, mut data.agenda, now)
                 dirty = dirty | MEETING_CARD
@@ -247,13 +255,14 @@ fn show(opt: Options) -> u8
                 if now >= next_background { next_background = now + 900 }
                 let deadline = next_background
                 if visible & (CODEX_CARD | CLAUDE_CARD | MEETING_CARD) != 0 { deadline = std.num.min(deadline, next_minute) }
-                if visible & WEATHER_CARD != 0 { deadline = std.num.min(deadline, next_hour) }
+                if visible & (WEATHER_CARD | LAKE_CARD) != 0 { deadline = std.num.min(deadline, next_hour) }
                 if !opt.demo {
                     if visible & CODEX_CARD != 0 { deadline = std.num.min(deadline, data.next_codex) }
                     if visible & CLAUDE_CARD != 0 { deadline = std.num.min(deadline, data.next_claude) }
                 }
                 if !opt.cache_only {
-                    if visible & WEATHER_CARD != 0 { deadline = std.num.min(deadline, next_place) }
+                    if visible & LAKE_CARD != 0 { deadline = std.num.min(deadline, next_lake) }
+                    if visible & WEATHER_CARD != 0 || now < startup_until { deadline = std.num.min(deadline, next_place) }
                     if visible & MEETING_CARD != 0 { deadline = std.num.min(deadline, data.agenda.next_read) }
                     if visible & BACKUP_CARD != 0 { deadline = std.num.min(deadline, next_backup) }
                 }
@@ -263,7 +272,7 @@ fn show(opt: Options) -> u8
         }
     }
     if opt.seconds > 0 {
-        std.sys.Stdio.eprintln("$frames draws, ${data.codex.limits.len()} Codex windows, ${data.claude.limits.len()} Claude windows, ${data.backup.disks.len()} backup disks, ${data.weather.forecast.points.len()} forecast points, ${data.agenda.items.len()} meetings (${data.agenda.failed} failed calendars), 0 GPU errors")
+        std.sys.Stdio.eprintln("$frames draws, ${data.codex.limits.len()} Codex windows, ${data.claude.limits.len()} Claude windows, ${data.backup.disks.len()} backup disks, ${data.weather.forecast.points.len()} local points, ${data.lake.forecast.points.len()} lake points, ${data.water.days.len()} water samples, ${data.agenda.items.len()} meetings (${data.agenda.failed} failed calendars), 0 GPU errors")
     }
     if frames == 0 { 1 } else { 0 }
 }

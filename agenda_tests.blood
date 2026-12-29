@@ -1,6 +1,6 @@
 namespace oversikt
 
-test "read only calendar accounts and the named location from the deck configuration" {
+test "read only calendar accounts from the deck configuration" {
     let settings = LocalSettings.parse(r#"
 [location]
 name = "Oslo"
@@ -11,9 +11,7 @@ accounts = ["a@example.org", "b@example.org"]
 [ignored]
 accounts = ["wrong"]
 "#)
-    assert settings.accounts.len() == 2 && settings.name == "Oslo"
-    assert settings.saved is .Some(pos) && pos.query() == "lat=59.91&lon=10.75"
-    assert LocalSettings.parse("[location]\nlatitude = 91\nlongitude = 5").saved.is_none()
+    assert settings.accounts.len() == 2
     assert LocalSettings.parse("").accounts.is_empty()
 }
 

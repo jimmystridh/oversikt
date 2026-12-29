@@ -24,8 +24,8 @@ struct Forecast {
 
 struct Weather {
     forecast: Forecast = Forecast {}
-    place: str = ""
-    current: bool = false
+    authorization: i32 = -1
+    fix_time: i64 = 0
     failed: bool = false
     retry: i64 = 0
 }
@@ -101,17 +101,18 @@ fn Forecast.days(f: Forecast, now: i64) -> Vec<Day> needs { std.sys.Clock } {
     days
 }
 
-fn forecast_path(home: str) -> str {
-    std.path.join(home, "Library/Caches/local.oversikt.desktop/forecast.json")
+fn forecast_path(home: str, lake: bool = false) -> str {
+    let file = if lake { "lake" } else { "local" }
+    std.path.join(home, "Library/Caches/local.oversikt.desktop/$file.json")
 }
 
-fn Forecast.load(home: str) -> Forecast needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read_text(forecast_path(home)) ?? ""
+fn Forecast.load(home: str, lake: bool = false) -> Forecast needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(forecast_path(home, lake)) ?? ""
     std.json.decode<Forecast>(raw) ?? Forecast {}
 }
 
-fn Forecast.save(f: Forecast, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path = forecast_path(home)
+fn Forecast.save(f: Forecast, home: str, lake: bool = false) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = forecast_path(home, lake)
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? home)?
     std.sys.write_text(path, std.json.encode(f))?
 }
@@ -155,9 +156,9 @@ fn Forecast.accept(mut f: Forecast, response: str, query: str, now: i64, interva
     true
 }
 
-fn Events.read_weather(mut e: Events, home: str, mut weather: Weather, coords: Coordinates, now: i64) -> bool
+fn Events.read_weather(mut e: Events, home: str, mut weather: Weather, coords: Coordinates, now: i64, lake: bool = false) -> bool
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, bloodkit.Mac, bloodkit.Metal, Desktop, Shortcuts, objc.AutoreleasePool } {
-    let query = coords.query()
+    let query = if lake { lake_query() } else { coords.query() }
     if weather.forecast.query != query { weather.forecast = Forecast { query: query.clone() } }
     let cmd = weather_command(query, weather.forecast.modified)
     let .Some(response) = e.collect(home, cmd, 12) else { return false }
@@ -168,7 +169,7 @@ fn Events.read_weather(mut e: Events, home: str, mut weather: Weather, coords: C
         weather.retry = now + 300
     } else {
         weather.retry = 0
-        weather.forecast.save(home) catch {
+        weather.forecast.save(home, lake) catch {
             std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not save weather cache.")
         }
     }

@@ -65,12 +65,12 @@ test "the Metal pass preserves clear desktop pixels and fills usage and backup t
     let result = provide { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, Attachment, objc.Runtime, objc.DarwinAutoreleasePool } {
         objc.with_autorelease_pool() { render_sample()? }
     }
-    assert result.w == 2064 && result.h == 960
+    assert result.w == 2736 && result.h == 1104
     let stride = result.w.to_u64() * 4
     assert result.pixels[3] == 0
     assert result.pixels[150 * stride + 1600 * 4 + 3] > 200
     assert result.pixels[620 * stride + 1600 * 4 + 3] > 200
-    assert result.pixels[850 * stride + 1600 * 4 + 3] == 0
+    assert result.pixels[1080 * stride + 2300 * 4 + 3] == 0
     assert result.pixels[950 * stride + 320 * 4 + 3] == 0
     assert result.pixels[179 * stride + 148 * 4 + 2] > 200
     assert result.pixels[179 * stride + 500 * 4 + 2] < 110

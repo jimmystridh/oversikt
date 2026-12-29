@@ -115,3 +115,15 @@ test "five cards preserve legacy stacking, round-trip and recover an invalid ord
         assert fixed.order == widgets() && fixed.codex.x == 5
     }
 }
+
+test "the five card desktop adds a lake beside the existing local forecast" {
+    provide { std.sys.MemFs } {
+        Positions {}.save("/home")?
+        let old = r#"{"codex":{"x":24,"y":0},"claude":{"x":360,"y":24},"time_machine":{"x":24,"y":216},"weather":{"x":1440,"y":888},"meeting":{"x":1440,"y":24},"order":["Weather","Codex","Claude","TimeMachine","Meeting"]}"#
+        std.sys.write_text(positions_path("/home"), old)?
+        let p = Positions.load("/home")
+        assert p.weather.x == 1440 && p.meeting.y == 24
+        assert p.lake == Point { x: 1104, y: 888 } && p.order[5] == .Lake
+        assert p.order[0] == .Weather
+    }
+}

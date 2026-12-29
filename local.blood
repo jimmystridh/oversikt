@@ -26,15 +26,12 @@ fn Coordinates.query(c: Coordinates) -> str {
 
 struct LocalSettings {
     accounts: Vec<str> = []
-    saved: Option<Coordinates> = .None
-    name: str = "Saved location"
 }
 
-// Only the one-line location and calendar settings from Command Center are needed.
+// Only the one-line calendar settings from Command Center are needed.
 fn LocalSettings.parse(raw: str) -> LocalSettings {
     let s = LocalSettings {}
     let section = ""
-    let pos = Coordinates { lat: 100.0, lon: 200.0 }
     for line in raw.lines() {
         let row = line.trim()
         if row.starts_with("[") {
@@ -46,13 +43,8 @@ fn LocalSettings.parse(raw: str) -> LocalSettings {
         let value = pair.after.trim()
         if section == "[meetings]" && key == "accounts" {
             s.accounts = std.json.decode<Vec<str>>(value) ?? []
-        } else if section == "[location]" {
-            if key == "name" { s.name = std.json.decode<str>(value) ?? "Saved location" }
-            if key == "latitude" { pos.lat = std.num.parse_f64(value) ?? 100.0 }
-            if key == "longitude" { pos.lon = std.num.parse_f64(value) ?? 200.0 }
         }
     }
-    if pos.valid() { s.saved = .Some(pos) }
     s
 }
 

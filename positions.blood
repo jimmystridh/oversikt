@@ -9,17 +9,18 @@ struct Point {
 }
 
 @derive(Copy, Eq, std.Json)
-enum Widget { Codex, Claude, TimeMachine, Weather, Meeting }
+enum Widget { Codex, Claude, TimeMachine, Weather, Meeting, Lake }
 
-fn widgets() -> Vec<Widget> { [Widget.Claude, Widget.Codex, Widget.TimeMachine, Widget.Weather, Widget.Meeting] }
+fn widgets() -> Vec<Widget> { [Widget.Claude, Widget.Codex, Widget.TimeMachine, Widget.Weather, Widget.Meeting, Widget.Lake] }
 
 @derive(Eq, std.Json)
 struct Positions {
     codex: Point = Point { x: 24, y: 24 }
     claude: Point = Point { x: 360, y: 24 }
     time_machine: Point = Point { x: 24, y: 264 }
-    weather: Point = Point { x: 696, y: 24 }
-    meeting: Point = Point { x: 696, y: 240 }
+    weather: Point = Point { x: 1032, y: 24 }
+    lake: Point = Point { x: 696, y: 24 }
+    meeting: Point = Point { x: 696, y: 384 }
     order: Vec<Widget> = widgets()
 }
 
@@ -68,18 +69,22 @@ fn Positions.load(home: str) -> Positions needs { std.sys.Fs } {
         if old.codex_front { p.raise(.Codex) }
         return p
     }
-    if (try std.json.decode<Positions>(json)) is .Ok(saved) {
-        let p = move saved
-        let expected = widgets()
-        for w in expected {
-            if p.order.len() != expected.len() || !p.order.contains(w) {
-                p.order = widgets()
-                break
-            }
-        }
-        return p
+    let .Ok(saved) = try std.json.decode<Positions>(json) else { return Positions {} }
+    let p = move saved
+    if p.order.len() == 5 && !p.order.contains(Widget.Lake) {
+        let x = if p.weather.x >= 1032 { p.weather.x - 336 } else { p.weather.x + 336 }
+        p.lake = Point { x, y: p.weather.y }
+        if p.meeting.x == p.weather.x && p.meeting.y == p.weather.y + 216 { p.meeting.y += 144 }
+        p.order.push(Widget.Lake)
     }
-    Positions {}
+    let expected = widgets()
+    for w in expected {
+        if p.order.len() != expected.len() || !p.order.contains(w) {
+            p.order = widgets()
+            break
+        }
+    }
+    p
 }
 
 fn Positions.save(p: Positions, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -94,6 +99,7 @@ struct Bounds {
     codex_height: i64 = 0
     claude_height: i64 = 0
     backup_height: i64 = 0
+    lake_height: i64 = 0
     weather_height: i64 = 0
     meeting_height: i64 = 0
 }
@@ -103,6 +109,7 @@ fn Bounds.height_of(b: Bounds, widget: Widget) -> i64 {
         .Codex => b.codex_height
         .Claude => b.claude_height
         .TimeMachine => b.backup_height
+        .Lake => b.lake_height
         .Weather => b.weather_height
         .Meeting => b.meeting_height
     }
@@ -129,8 +136,12 @@ fn Positions.origin(p: Positions, widget: Widget, b: Bounds) -> Point {
         .Codex => p.codex
         .Claude => p.claude
         .TimeMachine => p.time_machine
+        .Lake => p.lake
         .Weather => p.weather
         .Meeting => p.meeting
+    }
+    if widget == .Weather && b.width < 1344 && point.x == 1032 && point.y == 24 {
+        return b.fit(Point { x: 360, y: 408 }, widget)
     }
     b.fit(point, widget)
 }
@@ -162,6 +173,7 @@ fn Positions.follow(mut p: Positions, drag: Drag, cursor: Point, b: Bounds, snap
         .Codex => { p.codex = next }
         .Claude => { p.claude = next }
         .TimeMachine => { p.time_machine = next }
+        .Lake => { p.lake = next }
         .Weather => { p.weather = next }
         .Meeting => { p.meeting = next }
     }

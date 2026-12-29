@@ -1,0 +1,61 @@
+namespace oversikt
+
+const STENSJON: Coordinates = Coordinates { lat: 57.6581, lon: 12.0451 }
+fn lake_query() -> str {
+    "lat=${std.text.fmt_f64_fixed(STENSJON.lat, 4)}&lon=${std.text.fmt_f64_fixed(STENSJON.lon, 4)}"
+}
+const SENSOR: str = "A84041BDC1864B41"
+const WATER_URL: str = "https://me-web-integration-linux.azurewebsites.net/api/temperatures"
+
+struct Water {
+    measured: i64 = 0
+    temperature: f64 = 0.0
+    days: Vec<f64> = []
+    history_end: i64 = 0
+}
+
+fn Water.update(mut w: Water, raw: str, now: i64, history: bool) -> bool fails { std.json.Bad, std.Malformed } {
+    let root = document(raw)?
+    let entries = if history { root.field("daily")? } else { root }
+    while entries.next_elem()? is .Some(entry) {
+        if entry.str_or("lakeId", "")? != SENSOR { continue }
+        if !history {
+            let t = entry.field("timestamp")?.as_i64()?
+            let c = entry.field("temperature")?.as_f64()?
+            if t < now - 86400 || t > now + 300 || t < w.measured || c < -5.0 || c > 50.0 { return false }
+            w.temperature = c
+            w.measured = t
+            return true
+        }
+        let series = entry.field("temperatures")?
+        let days: Vec<f64> = Vec.filled(7, -100.0)
+        let end: i64 = 0
+        while series.next_elem()? is .Some(point) {
+            let t = point.field("timestamp")?.as_i64()?
+            let c = point.field("temperature")?.as_f64()?
+            if t < now - 8 * 86400 || t > now + 300 || c < -5.0 || c > 50.0 { continue }
+            let age = now / 86400 - t / 86400
+            if age > 6 { continue }
+            days[(6 - age).to_u64()] = c
+            end = std.num.max(end, t)
+        }
+        if days.contains(-100.0) { return false }
+        w.days = move days
+        w.history_end = end
+        return true
+    }
+    false
+}
+
+fn Events.read_water(mut e: Events, home: str, mut water: Water, now: i64) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, bloodkit.Mac, bloodkit.Metal, Desktop, Shortcuts, objc.AutoreleasePool } {
+    for endpoint in ["getAllCurrent", "getAllHistoric"] {
+        let history = endpoint == "getAllHistoric"
+        let cmd = std.sys.argv_command(["/usr/bin/curl", "-q", "--fail", "--silent", "--max-time", "8",
+            "-H", "Origin: https://www.molndalenergi.se", "-e", "https://www.molndalenergi.se/badtemperatur",
+            "$WATER_URL/$endpoint"])
+        let .Some(raw) = e.collect(home, cmd, 10) else { return false }
+        let _ = water.update(raw, now, history) ?? false
+    }
+    true
+}

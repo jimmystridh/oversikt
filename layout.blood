@@ -1,7 +1,7 @@
 namespace oversikt
 
-const WIDTH: f32 = 1032.0
-const HEIGHT: f32 = 480.0
+const WIDTH: f32 = 1368.0
+const HEIGHT: f32 = 552.0
 const CARD_WIDTH: f32 = 312.0
 const PAD: f32 = 16.0
 const CONTENT: f32 = CARD_WIDTH - PAD * 2.0
@@ -115,7 +115,8 @@ fn layout(atlas: bloodkit.Atlas, data: Dashboard, now: i64) -> Vec<bloodkit.Quad
     card(mut out, atlas, 360.0, .Claude, data.claude, now, data.demo)
     let top = out[0].h + 48.0
     backup_card(mut out, atlas, top, data.backup, data.demo)
-    weather_card(mut out, atlas, 696.0, data.weather, now, data.demo)
-    let _ = meeting_card(mut out, atlas, 696.0, 240.0, data.agenda, now, data.demo)
+    weather_card(mut out, atlas, 696.0, data.lake, now, data.demo, .Some(data.water.clone()))
+    weather_card(mut out, atlas, 1032.0, data.weather, now, data.demo)
+    let _ = meeting_card(mut out, atlas, 696.0, 384.0, data.agenda, now, data.demo)
     out
 }

@@ -5,6 +5,7 @@ extern service Desktop {
     @objc("authorizationStatus") fn authorization(manager: bloodkit.Obj) -> i32
     @objc("setDesiredAccuracy:") fn accuracy(manager: bloodkit.Obj, meters: f64)
     @objc("setDelegate:") fn delegate(manager: bloodkit.Obj, delegate: Option<bloodkit.Obj>)
+    @objc("requestWhenInUseAuthorization") fn request_access(manager: bloodkit.Obj)
     @objc("requestLocation") fn request_location(manager: bloodkit.Obj)
     @objc("stopUpdatingLocation") fn stop_location(manager: bloodkit.Obj)
     @objc("location") fn fix(manager: bloodkit.Obj) -> Option<bloodkit.Obj>

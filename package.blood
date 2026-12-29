@@ -19,7 +19,7 @@ Package {
             "NSNotificationCenter", "defaultCenter", "addObserver:selector:name:object:", "removeObserver:", "occlusionState", "oversikt_visibility",
             "accessibilityDisplayShouldReduceMotion", "setAlphaValue:", "alphaValue",
             "CLLocationManager", "authorizationStatus", "setDesiredAccuracy:",
-            "setDelegate:", "requestLocation", "stopUpdatingLocation", "location", "coordinate", "horizontalAccuracy",
+            "setDelegate:", "requestWhenInUseAuthorization", "requestLocation", "stopUpdatingLocation", "location", "coordinate", "horizontalAccuracy",
             "timestamp", "timeIntervalSince1970", "oversikt_location", "NSWorkspace", "sharedWorkspace",
             "NSURL", "URLWithString:", "openURL:",
             "NSView", "addSubview:", "setFrameOrigin:", "NSPanel", "NSVisualEffectView", "initWithFrame:", "setBlendingMode:", "setMaterial:", "setState:",

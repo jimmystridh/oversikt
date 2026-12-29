@@ -34,6 +34,8 @@ fn Reading.stale(r: Reading, now: i64) -> bool {
 }
 
 struct Dashboard {
+    lake: Weather = Weather {}
+    water: Water = Water {}
     weather: Weather = Weather {}
     agenda: Agenda = Agenda {}
     backup: Backup = Backup {}
@@ -67,6 +69,8 @@ fn Dashboard.sample(now: i64) -> Dashboard {
     Dashboard {
         demo: true
         weather: sample_weather(now)
+        lake: sample_weather(now, true)
+        water: Water { measured: now, temperature: 17.6, days: [15.9, 16.3, 16.1, 16.8, 16.5, 17.0, 17.1] }
         agenda: Agenda {
             updated: now
             items: [
@@ -104,9 +108,15 @@ fn Dashboard.sample(now: i64) -> Dashboard {
     }
 }
 
-fn sample_weather(now: i64) -> Weather {
+fn sample_weather(now: i64, lake: bool = false) -> Weather {
     let f = Forecast { checked: now, expires: now + 3600 }
-    f.points.push(ForecastPoint { time: now, temp: 14.0, wind: 3.2, rain: .Some(0.0), symbol: "partlycloudy_day" })
+    let hour_start = now / 3600 * 3600
+    f.points.push(ForecastPoint { time: hour_start, temp: if lake { 16.0 } else { 18.0 }, wind: if lake { 3.4 } else { 2.1 },
+                                  rain: .Some(0.0), symbol: if lake { "clearsky_day" } else { "partlycloudy_day" } })
+    for hour in 1..5 {
+        f.points.push(ForecastPoint { time: hour_start + hour.to_i64() * 3600, temp: if hour < 3 { 18.0 + hour.to_f64() } else { 25.0 - hour.to_f64()*2.0 },
+                                      symbol: if hour < 3 { "clearsky_day" } else { "cloudy" } })
+    }
     let day: i64 = 1
     let values: Vec<(str, f64, f64)> = [("clearsky_day", 17.0, 9.0), ("partlycloudy_day", 15.0, 8.0), ("rain", 12.0, 6.0),
                                 ("cloudy", 13.0, 8.0), ("clearsky_day", 16.0, 7.0)]
@@ -116,5 +126,5 @@ fn sample_weather(now: i64) -> Weather {
         f.points.push(ForecastPoint { time: noon, temp: high, symbol: symbol.clone() })
         day += 1
     }
-    Weather { forecast: f, place: "Oslo" }
+    Weather { forecast: f }
 }

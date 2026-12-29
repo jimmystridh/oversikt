@@ -18,44 +18,115 @@ fn centered(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, text: str, cente
     label(mut out, atlas, text, center - text_width(atlas, .Body, text) * scale / 2.0, y, ink, .Body, scale)
 }
 
-fn weather_card(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, left: f32, w: Weather, now: i64, demo: bool)
+const AQUA: bloodkit.Ink = bloodkit.Ink { r: 0.44, g: 0.90, b: 0.83, a: 1.0 }
+
+fn water_row(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, x: f32, w: Water, now: i64, demo: bool)
     needs { std.sys.Clock } {
+    let fresh = w.measured > 0 && now - w.measured <= 10800
+    label(mut out, atlas, "Water temperature", x, 188.0, AQUA, .Strong, 0.92)
+    if fresh {
+        let c = std.text.fmt_f64_fixed(w.temperature, 1)
+        label(mut out, atlas, "${c}°C", x, 217.0, FORE, .Title, 0.94)
+        label(mut out, atlas, clock_label(w.measured), x + 84.0, 216.0, MUTED, .Body, 0.76)
+    } else {
+        label(mut out, atlas, "No recent reading", x, 215.0, MUTED, .Body, 0.89)
+    }
+    if w.days.len() != 7 || (!demo && now - w.history_end > 129600) { return }
+    let low = w.days[0]
+    let high = low
+    for v in w.days {
+        low = std.num.min(low, v)
+        high = std.num.max(high, v)
+    }
+    let delta = w.days[6] - w.days[0]
+    let sign = if delta > 0.0 { "+" } else { "" }
+    let change = std.text.fmt_f64_fixed(delta, 1)
+    label(mut out, atlas, "7 days   $sign${change}°", x + CONTENT, 188.0, AQUA, .Body, 0.88, true)
+    let scale = 20.0 / std.num.max(0.5, high - low)
+    for i in 0..6 {
+        let a = 25.0 - ((w.days[i] - low) * scale).to_f32()
+        let b = 25.0 - ((w.days[i+1] - low) * scale).to_f32()
+        out.push(bloodkit.Quad { x: x + 134.0 + i.to_f32()*24.0, y: 193.0, w: 24.0, h: 33.0,
+                                u: a, v: b, ink: AQUA, kind: 21.0 })
+        if i == 5 { rect(mut out, x + 275.0, 190.0 + b, 6.0, 6.0, 3.0, AQUA) }
+    }
+}
+
+fn weather_card(mut out: Vec<bloodkit.Quad>, atlas: bloodkit.Atlas, left: f32, w: Weather, now: i64, demo: bool,
+                water: Option<Water> = .None) needs { std.sys.Clock } {
+    let lake = water.is_some()
     let x = left + PAD
     let f = w.forecast
     let current = f.at(now)
-    let state = if demo { "DEMO" } else if current.is_none() { "WAITING" }
-        else if w.failed || now > f.expires { "CACHED" } else if w.current { "LOCAL" } else { "SAVED" }
-    let title = if w.place.is_empty() || w.current { "Weather" } else { fit(atlas, w.place, 132.0) }
-    rect(mut out, left, 24.0, CARD_WIDTH, 192.0, 14.0, BLUE, bloodkit.GLASS)
-    header(mut out, atlas, x, 24.0, title, 17.0, BLUE, state)
+    let local_missing = !lake && !demo && w.fix_time == 0
+    let state = if demo { "DEMO" } else if local_missing { if w.authorization == 3 { "NO FIX" } else { "OFF" } }
+        else if !lake && now - w.fix_time > 3600 { "LAST FIX  ${std.time.format_civil(local_time(w.fix_time), "%a %H:%M")}" }
+        else if current.is_none() { "WAITING" } else if w.failed || now > f.expires { "CACHED" }
+        else if lake { "MÖLNDAL" } else { "LOCAL" }
+    rect(mut out, left, 24.0, CARD_WIDTH, 328.0, 16.0, BLUE, bloodkit.GLASS)
+    rect(mut out, left, 24.0, CARD_WIDTH, 328.0, 16.0, bloodkit.Ink { r: 0.073, g: 0.117, b: 0.17, a: 0.89 })
+    let symbol = if current is .Some(idx) && !local_missing { f.points[idx].symbol.clone() } else { "" }
+    let (condition, icon) = sky(symbol)
+    let night = symbol.ends_with("_night")
+    let scene = bloodkit.Ink { r: if icon == 10.0 || icon == 16.0 { 0.0 } else if icon == 9.0 || icon == 18.0 { 0.45 } else { 1.0 },
+                              g: if night { 1.0 } else { 0.0 }, b: 0.0, a: 1.0 }
+    rect(mut out, left, 24.0, CARD_WIDTH, 141.0, 0.0, scene, if lake { 19.0 } else { 20.0 })
+    let accent = if lake { AQUA } else { BLUE }
+    rect(mut out, x, 41.0, 18.0, 18.0, 0.0, accent, if lake { 22.0 } else { 17.0 })
+    label(mut out, atlas, if lake { "Stensjön" } else { "My location" }, x + 25.0, 56.0, FORE, .Title, 0.64)
+    label(mut out, atlas, state, x + CONTENT, 55.0, accent, .Strong, 0.78, true)
+    if water is .Some(reading) { water_row(mut out, atlas, x, reading, now, demo) }
+    let credit = if lake { "Yr / MET Norway   /   Mölndal Energi" } else { "Yr / MET Norway" }
+    label(mut out, atlas, credit, x, 340.0, MUTED, .Body, 0.80)
+    rect(mut out, x, 320.0, CONTENT, 0.5, 0.0, HAIRLINE)
+    if local_missing {
+        let waiting = w.authorization == 3
+        let title = if waiting { "Locating..." } else { "Location unavailable" }
+        label(mut out, atlas, title, x, 111.0, FORE, .Title, 0.73)
+        let hint = if waiting { "Waiting for a recent location fix" } else { "Allow Översikt to use your location" }
+        label(mut out, atlas, hint, x, 145.0, SOFT, .Body, 0.92)
+        label(mut out, atlas, "System Settings", x, 203.0, FORE, .Strong)
+        label(mut out, atlas, "Privacy & Security  /  Location Services", x, 226.0, SOFT, .Body, 0.92)
+        return
+    }
     let .Some(index) = current else {
-        let msg = if w.failed { "Forecast unavailable" } else if w.place.is_empty() { "Waiting for location" } else { "Checking weather..." }
-        label(mut out, atlas, msg, x, 100.0, SOFT)
-        label(mut out, atlas, "MET Norway  /  yr.no", x, 200.0, MUTED, .Body, 0.85)
+        label(mut out, atlas, if w.failed { "Forecast unavailable" } else { "Checking weather..." }, x, 114.0, SOFT)
         return
     }
     let p = f.points[index]
-    let (condition, icon) = sky(p.symbol)
-    rect(mut out, x, 66.0, 36.0, 36.0, 0.0, FORE, icon)
-    label(mut out, atlas, "${rounded(p.temp)}°C", x + 44.0, 93.0, FORE, .Title, 1.02)
-    label(mut out, atlas, condition, x + CONTENT, 80.0, FORE, .Strong, 0.95, true)
+    if !lake || scene.r >= 1.0 { rect(mut out, left + 210.0, 56.0, 68.0, 68.0, 0.0, FORE, icon) }
+    label(mut out, atlas, "${rounded(p.temp)}°", x, 109.0, FORE, .Title, 1.72)
+    label(mut out, atlas, condition, x, 131.0, FORE, .Strong, 1.0)
     let wind = "${std.text.fmt_f64_fixed(p.wind, 1)} m/s"
     let extra = if p.rain is .Some(mm) { "$wind   /   ${std.text.fmt_f64_fixed(mm, 1)} mm" } else { wind }
-    label(mut out, atlas, extra, x + CONTENT, 97.0, SOFT, .Body, 0.88, true)
-    rect(mut out, x, 110.0, CONTENT, 0.5, 0.0, HAIRLINE)
+    label(mut out, atlas, extra, x, 151.0, SOFT, .Body, 0.94)
+    label(mut out, atlas, clock_label(f.checked), x + CONTENT, 340.0, MUTED, .Body, 0.80, true)
+    if !lake {
+        for j in 0..5 {
+            let k = index + j
+            if k >= f.points.len() || f.points[k].time != p.time + j.to_i64()*3600 { break }
+            let point = f.points[k]
+            let center = x + 28.0 + j.to_f32()*56.0
+            let time = if j == 0 { "Now" } else { clock_label(point.time) }
+            centered(mut out, atlas, time, center, 185.0, if j == 0 { BLUE } else { SOFT }, 0.88)
+            let (_, image) = sky(point.symbol)
+            rect(mut out, center - 10.0, 191.0, 20.0, 20.0, 0.0, FORE, image)
+            centered(mut out, atlas, "${rounded(point.temp)}°", center, 226.0, FORE, 0.94)
+        }
+    }
+    rect(mut out, x, 236.0, CONTENT, 0.5, 0.0, HAIRLINE)
     let days = f.days(now)
     for i in 0..days.len() {
         let d = days[i]
         let center = x + 28.0 + i.to_f32() * 56.0
-        centered(mut out, atlas, d.day, center, 127.0, SOFT, 0.87)
+        centered(mut out, atlas, d.day, center, 256.0, SOFT, 0.87)
         let (_, image) = sky(d.symbol)
-        rect(mut out, center - 11.0, 132.0, 22.0, 22.0, 0.0, FORE, image)
+        rect(mut out, center - 11.0, 266.0, 22.0, 22.0, 0.0, FORE, image)
         let high = "${d.high}°"
         let low = "${d.low}°"
         let scale: f32 = if text_width(atlas, .Body, "$high $low") > 56.0 { 0.71 } else { 0.88 }
         let start = center - text_width(atlas, .Body, "$high $low") * scale / 2.0
-        label(mut out, atlas, high, start, 172.0, FORE, .Body, scale)
-        label(mut out, atlas, low, start + text_width(atlas, .Body, "$high ") * scale, 172.0, MUTED, .Body, scale)
+        label(mut out, atlas, high, start, 307.0, FORE, .Body, scale)
+        label(mut out, atlas, low, start + text_width(atlas, .Body, "$high ") * scale, 307.0, MUTED, .Body, scale)
     }
-    footer(mut out, atlas, x, 185.0, "MET Norway  /  yr.no", f.checked)
 }
