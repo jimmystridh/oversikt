@@ -13,7 +13,7 @@ This is a native macOS prototype written in [Blood](https://github.com/anomalyco
 ```sh
 git clone https://github.com/jimmystridh/oversikt.git
 cd oversikt
-blood toolchain install 0.0.28
+blood toolchain install 0.0.30
 blood pkg fetch
 sh build.sh
 build/Oversikt.app/Contents/MacOS/oversikt --demo
